@@ -1,4 +1,4 @@
-"""Initial empty schema baseline."""
+"""Initial empty schema baseline retained for existing development databases."""
 
 revision = "0001_initial"
 down_revision = None
