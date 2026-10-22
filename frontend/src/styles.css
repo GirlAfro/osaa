@@ -1,0 +1,64 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
+
+:root {
+  font-family: 'DM Sans', sans-serif;
+  color: #172b2a;
+  background: #f4f6f5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  --ink: #172b2a;
+  --muted: #60716e;
+  --accent: #087e73;
+}
+
+* { box-sizing: border-box; }
+
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+
+.page-shell {
+  min-height: 100vh;
+  background:
+    linear-gradient(118deg, transparent 0 67%, rgb(8 126 115 / 5%) 67% 100%),
+    radial-gradient(ellipse at 12% 0%, #e0eeea 0, transparent 44%),
+    #f4f6f5;
+}
+
+.page-content { padding-top: 34px; padding-bottom: 80px; }
+
+.topbar { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #d9e2df; padding-bottom: 20px; }
+
+.brand-mark {
+  display: grid;
+  width: 34px;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--accent);
+  color: white;
+  font-family: 'Manrope', sans-serif;
+  font-weight: 800;
+}
+
+.brand-label, .eyebrow { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; }
+
+.intro { max-width: 700px; padding-top: clamp(72px, 13vh, 132px); padding-bottom: 40px; }
+
+.intro .eyebrow { color: var(--accent); margin-bottom: -14px; }
+
+h1.mantine-Title-root {
+  max-width: 670px;
+  font-family: 'Manrope', sans-serif;
+  font-size: clamp(36px, 6vw, 58px);
+  line-height: 1.1;
+  color: var(--ink);
+}
+
+.intro-copy { color: var(--muted); font-size: 16px; }
+
+.health-panel { max-width: 600px; padding: 22px 24px; border-color: #d9e2df; background: rgb(255 255 255 / 82%); }
+
+@media (max-width: 480px) {
+  .page-content { padding-top: 22px; }
+  .health-panel { padding: 18px; }
+}
