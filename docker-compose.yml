@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: osaa
       POSTGRES_USER: osaa
-      POSTGRES_PASSWORD: osaa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in ignored .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -16,14 +16,16 @@ services:
   backend:
     build: ./backend
     environment:
-      DATABASE_URL: postgresql+psycopg://osaa:osaa@db:5432/osaa
+      DATABASE_URL: "postgresql+psycopg://osaa:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in ignored .env}@db:5432/osaa"
       JWT_SECRET: ${JWT_SECRET:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      OSAA_DEMO_PASSWORD: ${OSAA_DEMO_PASSWORD:?Set OSAA_DEMO_PASSWORD in ignored .env}
+      APP_ENV: ${APP_ENV:-development}
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "8000:8000"
+      - "127.0.0.1:${BACKEND_PORT:-8001}:8000"
     volumes:
       - uploads:/app/data/uploads
 
@@ -34,7 +36,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules

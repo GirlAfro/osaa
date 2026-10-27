@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api import auth, users
 from app.config import settings
 
 app = FastAPI(title="OSAA – OnSite Assessment Assistant")
@@ -11,6 +12,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(auth.router)
+app.include_router(users.router)
 
 
 @app.get("/api/health")

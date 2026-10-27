@@ -1,0 +1,218 @@
+from datetime import date, datetime
+from typing import Annotated, Literal
+
+from email_validator import EmailNotValidError, validate_email
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+
+SystemRole = Literal["admin", "lead_assessor", "assessor"]
+EngagementRole = Literal["lead", "assessor"]
+EngagementStatus = Literal["planned", "active", "closed"]
+EvidenceType = Literal["interview", "document", "record", "observation"]
+ConclusionCategory = Literal["existence", "compliance", "effectiveness", "economy", "efficiency"]
+Severity = Literal["major", "minor"]
+ObservationStatus = Literal["draft", "checked", "approved", "locked", "withdrawn"]
+
+
+def validate_email_address(value: str) -> str:
+    try:
+        local_part, separator, domain = value.rpartition("@")
+        if not separator:
+            raise ValueError("Invalid email address")
+        reserved_suffix = next(
+            (suffix for suffix in (".local", ".test") if domain.lower().endswith(suffix)),
+            None,
+        )
+        if reserved_suffix is not None:
+            validation_domain = f"{domain[:-len(reserved_suffix)]}.example"
+            normalized = validate_email(
+                f"{local_part}@{validation_domain}",
+                check_deliverability=False,
+            ).normalized
+            return f"{normalized.rsplit('@', 1)[0]}@{domain.lower()}"
+        return validate_email(value, check_deliverability=False).normalized
+    except EmailNotValidError as error:
+        raise ValueError("Invalid email address") from error
+
+
+EmailAddress = Annotated[str, AfterValidator(validate_email_address)]
+
+
+class RequestModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ResponseModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UserCreate(RequestModel):
+    email: EmailAddress
+    full_name: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=12)
+    role: SystemRole = "assessor"
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def lowercase_email(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+
+class UserOut(ResponseModel):
+    id: int
+    email: EmailAddress
+    full_name: str
+    role: SystemRole
+    is_active: bool
+    created_at: datetime
+
+
+class Token(ResponseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+class EngagementCreate(RequestModel):
+    client_name: str = Field(min_length=1, max_length=255)
+    location: str = Field(min_length=1, max_length=255)
+    purpose: str
+    scope: str
+    start_date: date
+    end_date: date
+    ai_consent: bool = False
+
+
+class EngagementUpdate(RequestModel):
+    client_name: str | None = Field(default=None, min_length=1, max_length=255)
+    location: str | None = Field(default=None, min_length=1, max_length=255)
+    purpose: str | None = None
+    scope: str | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    ai_consent: bool | None = None
+    status: EngagementStatus | None = None
+
+
+class EngagementOut(ResponseModel):
+    id: int
+    client_name: str
+    location: str
+    purpose: str
+    scope: str
+    start_date: date
+    end_date: date
+    ai_consent: bool
+    ai_consent_date: datetime | None
+    status: EngagementStatus
+    created_by: int
+    created_at: datetime
+    my_role: EngagementRole
+
+
+class MemberAdd(RequestModel):
+    user_id: int
+    role: EngagementRole
+
+
+class MemberOut(ResponseModel):
+    id: int
+    engagement_id: int
+    user_id: int
+    role: EngagementRole
+
+
+class AttachmentOut(ResponseModel):
+    id: int
+    evidence_id: int
+    filename: str
+    sha256: str
+    size_bytes: int
+    content_type: str | None
+    uploaded_by: int
+    uploaded_at: datetime
+
+
+class EvidenceCreate(RequestModel):
+    type: EvidenceType
+    title: str = Field(min_length=1, max_length=255)
+    source_person: str | None = None
+    source_role: str | None = None
+    doc_reference: str | None = None
+    collected_at: datetime
+    notes: str | None = None
+
+
+class EvidenceOut(ResponseModel):
+    id: int
+    engagement_id: int
+    type: EvidenceType
+    title: str
+    source_person: str | None
+    source_role: str | None
+    doc_reference: str | None
+    collected_at: datetime
+    collected_by: int
+    notes: str | None
+    created_at: datetime
+    attachments: list[AttachmentOut] = Field(default_factory=list)
+
+
+class ObservationCreate(RequestModel):
+    ref_no: str = Field(min_length=1, max_length=30)
+    criteria: str
+    requirement_ref: str
+    requirement_text: str
+    observation_text: str
+    problem: str
+    cause: str
+    conclusion_category: ConclusionCategory | None = None
+    severity: Severity | None = None
+    evidence_ids: list[int] = Field(default_factory=list)
+
+
+class ObservationUpdate(RequestModel):
+    ref_no: str | None = Field(default=None, min_length=1, max_length=30)
+    criteria: str | None = None
+    requirement_ref: str | None = None
+    requirement_text: str | None = None
+    observation_text: str | None = None
+    problem: str | None = None
+    cause: str | None = None
+    conclusion_category: ConclusionCategory | None = None
+    severity: Severity | None = None
+    evidence_ids: list[int] | None = None
+
+
+class ObservationOut(ResponseModel):
+    id: int
+    engagement_id: int
+    ref_no: str
+    criteria: str
+    requirement_ref: str
+    requirement_text: str
+    observation_text: str
+    problem: str
+    cause: str
+    conclusion_category: ConclusionCategory | None
+    severity: Severity | None
+    status: ObservationStatus
+    created_by: int
+    approved_by: int | None
+    approved_at: datetime | None
+    locked_at: datetime | None
+    withdraw_reason: str | None
+    created_at: datetime
+    updated_at: datetime
+    evidence: list[EvidenceOut] = Field(default_factory=list)
+
+
+class AuditLogOut(ResponseModel):
+    id: int
+    user_id: int
+    engagement_id: int | None
+    action: str
+    object_type: str
+    object_id: str | None
+    details: dict[str, object]
+    timestamp: datetime
