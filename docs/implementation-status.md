@@ -1,0 +1,182 @@
+﻿# Implementation status
+
+Assessment date: 2026-11-03. Repository inspection only; application code was not changed.
+
+## VERIFIED
+
+- Worktree: `main`, ahead of `origin/main` by one commit.
+- Existing uncommitted changes: modified `backend/app/main.py`, `backend/app/schemas.py`; untracked `backend/app/api/engagements.py`, `backend/app/services/masking.py`, `backend/tests/test_pan_sanitisation.py`, and `Microsoft/`.
+- Backend: FastAPI under `backend/`; frontend: React/Vite/TypeScript under `frontend/`.
+- `backend/app/main.py` defines `GET /api/health` and registers auth, users, and engagements routers.
+- Frontend has one health-status landing page calling `/api/health`.
+- Alembic and three migration revisions are present. Backend tests are present under `backend/tests/`.
+- User-confirmed basic backend API response is verified. The repository identifies `/api/health` as that endpoint, but this inspection did not independently reproduce it.
+
+## PRESENT BUT UNVERIFIED
+
+- Compose defines PostgreSQL 16 (`db`), FastAPI/Uvicorn (`backend`), and Vite (`frontend`) services with named volumes.
+- `backend/Dockerfile` runs `alembic upgrade head`, `python -m app.seed`, then Uvicorn on port 8000.
+- Backend settings use Pydantic Settings with `.env` and process-environment overrides. Compose supplies PostgreSQL configuration; code has a SQLite fallback URL for local development.
+- The untracked sanitisation endpoint/code redacts PAN-like candidates, warns on Luhn failures, and logs an audit event. Runtime effectiveness and integration are unverified.
+- `frontend/package.json` has `npm run dev`, `npm run build`, and `npm run preview`.
+- Pytest and frontend build were not run: Python environment configuration did not complete.
+
+## MISSING
+
+- Verified end-to-end Docker startup.
+- Verified PostgreSQL migration run.
+- Verified browser-level frontend-to-backend flow beyond the health-call code.
+- Evidence that thesis-scope application features are complete; the visible frontend is currently only a health-status landing page.
+
+## BLOCKED
+
+- Docker remains unresolved: definitions exist, runtime success is not established.
+- Runtime checks require working Docker/Compose and local ignored environment configuration. Secrets are intentionally omitted.
+- Automated Python verification is blocked by incomplete Python environment setup.
+
+## Actual stack
+
+- Python 3.12, FastAPI, Uvicorn, SQLAlchemy 2, Alembic, Pydantic Settings, psycopg, JWT, Argon2, multipart uploads.
+- React 18, TypeScript, Vite, Mantine, React Router, TanStack React Query.
+- PostgreSQL 16 in Compose; SQLite fallback locally.
+
+## Existing startup commands
+
+From the repository root: `docker compose up --build`.
+
+Backend container: `alembic upgrade head && python -m app.seed && uvicorn app.main:app --host 0.0.0.0 --port 8000`.
+
+Frontend container: `npm install && npm run dev -- --host 0.0.0.0`.
+
+README instructs creating local ignored `.env` from `.env.example`; values are not reproduced here.
+
+## Files inspected
+
+`README.md`, `.env.example`, `.gitignore`, `.vscode/settings.json`, `docker-compose.yml`; backend Dockerfile, requirements, config, database, routes, models, schemas, services, migrations, and tests; frontend package/config/source files. No `AGENTS.md` was found.
+
+## Proposed next diagnostic checks
+
+1. Confirm Docker Desktop/Engine and Compose, then run `docker compose config` without printing environment values.
+2. With local ignored environment values, run Compose and capture service health/exit status plus non-secret errors.
+3. Verify database health, Alembic head, `/api/health`, and frontend separately.
+4. Configure Python, install backend requirements, run pytest from `backend/`, then run `npm run build` from `frontend/`.
+5. Record dated pass/fail results here; never commit `.env` or expose credentials.
+
+
+
+## Latest diagnostic update — 2026-11-03
+
+- Docker Engine access was confirmed through the existing Compose project. Backend and PostgreSQL are running; frontend is stopped with exit code 137.
+- `GET http://localhost:8001/api/health` returned HTTP 200 and `{"status":"ok"}`.
+- The health endpoint is application-only and does not test PostgreSQL.
+- A read-only SQL query through the backend SQLAlchemy engine reached PostgreSQL database `osaa`; `pg_isready` also passed.
+- Alembic current revision equals repository head: `64465d0f63ea`.
+- Frontend metadata reports `OOMKilled=false`, no Docker state error, no memory limit, and logs show Vite reached ready state. Exit 137 therefore does not establish an OOM failure; external container termination is the leading diagnosis.
+- Detailed evidence and the safe next-step plan are in `docs/environment-diagnosis.md`.
+
+
+
+## Latest recovery attempt — 2026-11-03
+
+- `C:\PCI_DSS_AUDIT\.env` is present and readable by the current CLI process.
+- Detected names only: `CORS_ORIGINS`, `JWT_SECRET`.
+- Required missing Compose interpolation variable names: `POSTGRES_PASSWORD`, `OSAA_DEMO_PASSWORD`.
+- No values were printed, changed, or generated.
+- Compose quiet validation and `docker compose -p pci_dss_audit -f C:\PCI_DSS_AUDIT\docker-compose.yml --env-file C:\PCI_DSS_AUDIT\.env config --quiet` were not run because required configuration is incomplete.
+- `docker compose start frontend` was not run because validation did not succeed.
+- Authorised input required: add local values for `POSTGRES_PASSWORD` and `OSAA_DEMO_PASSWORD` to the existing root `.env`. Do not replace the file or change the database password.
+
+
+
+## Frontend recovery attempt — 2026-11-03
+
+- Authorised command attempted: `docker start pci_dss_audit-frontend-1`.
+- Outcome: failed before startup because Docker could not bind host port `5173`: Windows reported that access to the socket was forbidden.
+- No container recreation, rebuild, restart of backend/database, database change, migration, volume operation, or dependency fix was performed.
+- Container status after the attempt: exited with code `137`; no new start occurred.
+- Existing recent logs were inspected. They show npm install completed and Vite previously reported ready on port `5173`; no frontend application exception was present.
+- Host port `5173` had no listening process in the diagnostic check.
+- Request to `http://localhost:5173`: connection failed; no HTTP status was returned.
+- Browser rendering: NOT VERIFIED. Browser opening failed because the frontend was not listening.
+- Remaining blockers: host port `5173` cannot currently be bound, and the root Compose `.env` remains incomplete with missing names `POSTGRES_PASSWORD` and `OSAA_DEMO_PASSWORD`.
+- Next action requiring approval: diagnose the Windows/Docker port-binding restriction and select an authorised recovery path. Do not change the Compose port mapping or recreate the container without explicit approval.
+
+
+
+## Part 0 feature inspection — 2026-11-04
+
+### Authentication — WORKING
+
+- Login endpoint: `POST /api/auth/login` using OAuth2 form fields; normalizes the username/email and rejects unknown or inactive users.
+- Password hashing: Argon2 via `argon2-cffi`; passwords are stored as `password_hash`, never returned by `UserOut`.
+- JWT creation: PyJWT access tokens contain subject, issued-at, and expiry claims.
+- Token checking: bearer token dependency decodes and validates required claims, resolves the user, and rejects missing, invalid, expired, or inactive-user tokens.
+- Roles: stored on `users.role`; request schemas allow `admin`, `lead_assessor`, and `assessor`. System-role dependencies enforce authorization.
+- Verified by passing login, wrong-password, inactive-user, token-required, user-list, and role-authorization tests.
+
+### Seeded demo users — WORKING
+
+- Seed definitions exist for these usernames and roles only:
+  - `admin@osaa.local` — `admin`
+  - `lead@osaa.local` — `lead_assessor`
+  - `assessor@osaa.local` — `assessor`
+  - `outsider@osaa.local` — `assessor`
+- Seed behavior is idempotent and refuses production mode.
+- Tests verify the seeded user count, engagement membership count, evidence count, and outsider exclusion. Passwords are intentionally not recorded.
+
+### Users and roles — WORKING / PRESENT BUT UNTESTED
+
+- User listing endpoint: `GET /api/users`, authenticated, returns active users without password hashes — WORKING.
+- User creation endpoint: `POST /api/users`, administrator-only, validates the role literal and records an audit event — WORKING; covered by passing tests for administrator creation and assessor rejection.
+- Assessor role — WORKING for authentication and authorization paths covered by tests.
+- Administrator role — WORKING for the tested user-creation authorization path.
+- Lead Assessor role — PRESENT BUT UNTESTED as a distinct end-to-end system-role workflow.
+- Reviewer role — PRESENT BUT UNTESTED/MISSING as a named role. The code has `lead_assessor` as a system role and `lead` as an engagement membership role, but no separate `reviewer` role literal was found.
+
+### Engagements — PRESENT BUT UNTESTED / MISSING
+
+- Engagement model exists with client, location, purpose, scope, dates, AI consent, status, creator, members, evidence, observations, and audit-log relationships.
+- Engagement membership model exists with unique user/engagement pairing and `lead` or `assessor` membership roles.
+- Seed creates one fictional engagement and assigns the lead and assessor users.
+- Membership checks and lead checks are covered by passing tests; these model/dependency paths are WORKING.
+- No general engagement create/list/update/member-management API router was found in the visible backend API.
+- The currently untracked engagements router exposes only `POST /api/engagements/{engagement_id}/sanitise`, which requires authentication and engagement membership. Its PAN sanitisation behavior is covered by the passing suite.
+
+### Evidence — PRESENT BUT UNTESTED / MISSING
+
+- Evidence model exists with type, title, source metadata, collection timestamp/user, notes, engagement relationship, and observation relationship.
+- Attachment model exists with filename, storage path, SHA-256, size, content type, uploader, and timestamp.
+- Seed creates three fictional evidence records.
+- Upload directory configuration and a Docker upload volume are present.
+- No evidence CRUD endpoint, attachment upload/download endpoint, or file-storage service endpoint was found in the visible API routers.
+- Therefore evidence data structures are PRESENT BUT UNTESTED at runtime, while evidence and attachment HTTP workflows are MISSING.
+
+### Test result
+
+- User-provided execution inside `pci_dss_audit-backend-1`: `python -m pytest -q`.
+- Tests folder was present at `/app/tests`.
+- Result: **15 passed, 1 warning, 6.67 seconds**.
+- The warning is a Starlette deprecation warning concerning the installed httpx/TestClient combination; it did not fail the suite.
+- Tests use temporary SQLite databases and dependency overrides, not the running PostgreSQL database.
+
+
+## Part 1 engagement management implementation — 2026-11-05
+
+- Existing untracked `backend/app/api/engagements.py` was committed as-is before extension in commit `5df94b2` (`Add engagement sanitisation router`).
+- Added engagement endpoints without changing auth, seed, or sanitisation logic:
+  - `POST /api/engagements` for administrators and lead assessors; creator is added as engagement lead.
+  - `GET /api/engagements` with member scoping and administrator-wide listing.
+  - `GET /api/engagements/{id}` with membership-only access and 404 for non-members.
+  - `PATCH /api/engagements/{id}` for engagement leads, limited to scope, dates, status, and AI consent.
+  - `POST /api/engagements/{id}/members` and `DELETE /api/engagements/{id}/members/{user_id}` for leads, with last-lead protection.
+- Added Pydantic patch/output handling and audit events for engagement creation, updates, member addition, and member removal.
+- Added `backend/tests/test_engagements.py` covering creation, list scoping, outsider 404, assessor update denial, member add/remove, audit events, and last-lead protection.
+- The existing running backend container was inspected and does not contain the new router extension or test file because it predates the current worktree and has no source bind mount.
+- Current worktree tests were executed in an ephemeral container using the existing backend image and a read-only `backend/` mount; no dependencies were installed and running services were not changed.
+- Test result: **29 passed, 2 warnings in 68.50 seconds**.
+- Warnings: existing Starlette/httpx TestClient deprecation and pytest cache write failure caused by the intentional read-only mount. Neither failed a test.
+- The existing running container was not restarted or replaced, so its previously observed 15-test result remains a result for the older container contents, not the new Part 1 implementation.
+
+### Part 0 correction note — 2026-11-05
+
+The earlier 15-test result came from a stale backend container image and did not include the PAN sanitisation tests. PAN sanitisation was first verified in the Part 1 run, where all 7 PAN sanitisation tests passed. The 16th existing pre-Part-1 test is `test_health_returns_ok` in `backend/tests/test_main.py`.
