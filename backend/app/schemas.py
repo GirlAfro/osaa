@@ -94,6 +94,14 @@ class EngagementUpdate(RequestModel):
     status: EngagementStatus | None = None
 
 
+class EngagementPatch(RequestModel):
+    scope: str | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    status: EngagementStatus | None = None
+    ai_consent: bool | None = None
+
+
 class EngagementOut(ResponseModel):
     id: int
     client_name: str
@@ -107,7 +115,7 @@ class EngagementOut(ResponseModel):
     status: EngagementStatus
     created_by: int
     created_at: datetime
-    my_role: EngagementRole
+    my_role: EngagementRole | None = None
 
 
 class MemberAdd(RequestModel):
@@ -205,6 +213,25 @@ class ObservationOut(ResponseModel):
     created_at: datetime
     updated_at: datetime
     evidence: list[EvidenceOut] = Field(default_factory=list)
+
+
+class SanitiseTextRequest(RequestModel):
+    text: str = Field(min_length=1, max_length=20000)
+
+    @field_validator("text")
+    @classmethod
+    def reject_blank_text(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Text must not be empty")
+        return stripped
+
+
+class SanitiseTextResponse(ResponseModel):
+    sanitised_text: str
+    candidate_count: int
+    warnings: list[str] = Field(default_factory=list)
+    detector_version: str
 
 
 class AuditLogOut(ResponseModel):
