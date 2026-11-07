@@ -140,6 +140,8 @@ class Evidence(Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     status: Mapped[str] = mapped_column(String(20), default="UPLOADED")
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    manual_check_required: Mapped[bool] = mapped_column(Boolean, default=False)
 
     engagement: Mapped[Engagement] = relationship(back_populates="evidence")
     criterion: Mapped[Criterion | None] = relationship(back_populates="evidence")
@@ -182,8 +184,26 @@ class EvidencePage(Base):
     page_number: Mapped[int] = mapped_column(Integer)
     text: Mapped[str] = mapped_column(Text, default="")
     method: Mapped[str] = mapped_column(String(30))
+    ocr_confidence: Mapped[float | None] = mapped_column(nullable=True)
 
     evidence: Mapped[Evidence] = relationship(back_populates="pages")
+    boxes: Mapped[list["EvidencePageWord"]] = relationship(
+        back_populates="page", cascade="all, delete-orphan"
+    )
+
+
+class EvidencePageWord(Base):
+    __tablename__ = "evidence_page_words"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    page_id: Mapped[int] = mapped_column(ForeignKey("evidence_pages.id", ondelete="CASCADE"))
+    text: Mapped[str] = mapped_column(String(255))
+    x: Mapped[int] = mapped_column(Integer)
+    y: Mapped[int] = mapped_column(Integer)
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+
+    page: Mapped[EvidencePage] = relationship(back_populates="boxes")
 
 
 class Observation(Base):

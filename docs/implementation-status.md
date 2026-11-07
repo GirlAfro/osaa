@@ -209,3 +209,33 @@ The earlier 15-test result came from a stale backend container image and did not
 - Database verification is blocked until the migration is reviewed and separately approved for application.
 - The migration to review is `backend/alembic/versions/8b7f5c2e9a10_criteria_evidence_storage.py`; it is **created but not applied**.
 - The test run emitted two deprecation warnings: the existing Starlette/httpx TestClient warning and the deprecated FastAPI 413 status constant used by the oversized-file path.
+
+## Part 3 local OCR for images and scanned PDF pages — 2026-11-07
+
+### VERIFIED
+
+- Added Tesseract English to `backend/Dockerfile` and added `pytesseract`, `pypdfium2`, and Pillow to `backend/requirements.txt`.
+- PNG and JPEG uploads are OCR-processed after signature and dimension validation. OCR text is stored in `evidence_pages` with method `ocr`.
+- OCR word bounding boxes are stored with text, x, y, width, and height in `evidence_page_words`.
+- PDF pages with no extractable text are rendered with pypdfium2 and OCR-processed; successful pages change from `NEEDS_OCR` to method `ocr`.
+- Enforced a maximum of 20 PDF pages and 4000x4000 pixels per image/rendered page with HTTP 413 responses using `HTTP_413_CONTENT_TOO_LARGE`.
+- OCR failures set evidence status to `FAILED` and store a bounded failure reason; failed evidence is not marked `EXTRACTED`.
+- Replaced `test-data/screenshot.png` with an 800x400 synthetic screenshot containing the approved test PAN and a non-card reference number; updated `test-data/manifest.csv`.
+- Full backend suite ran in a separate OCR test image with `backend/` mounted read-only and `test-data/` mounted read-only: **41 passed, 1 warning, 158.25 seconds**.
+
+### PRESENT BUT UNVERIFIED
+
+- The running application container was not rebuilt or restarted, so OCR is not yet verified through the currently running service.
+- The new OCR migration has not been applied to PostgreSQL.
+- Browser/frontend upload integration remains unverified.
+
+### MISSING
+
+- OCR is local English OCR only; no other language packs were added.
+- DLP and AI processing remain intentionally unchanged and absent from this scope.
+
+### BLOCKED
+
+- Applying the new schema requires separate approval. Migration to review: `backend/alembic/versions/c4d1e2f3a4b5_ocr_metadata.py`.
+- The migration adds `evidence.failure_reason` and the `evidence_page_words` table. It was shown in the worktree and **not applied**.
+- The single warning is the existing Starlette/httpx TestClient deprecation warning.

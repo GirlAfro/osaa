@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
-from app.models import Criterion, Engagement, EngagementMember, Evidence, User
+from app.models import Engagement, EngagementMember, Evidence, User
 from app.security import hash_password
 from app.services.audit import log
 
@@ -40,20 +40,6 @@ def seed_data(db: Session) -> None:
             actor = users.get("admin@osaa.local", user)
             log(db, actor, "seed_create", "user", str(user.id), email=email, role=role)
         users[email] = user
-
-    for index in range(1, 4):
-        requirement_id = f"TBD-{index:02d}"
-        criterion = db.scalar(select(Criterion).where(Criterion.requirement_id == requirement_id))
-        if criterion is None:
-            db.add(
-                Criterion(
-                    standard_version="4.0.1",
-                    requirement_id=requirement_id,
-                    title=f"Placeholder criterion {index}",
-                    assessment_question="",
-                )
-            )
-    db.flush()
 
     lead = users["lead@osaa.local"]
     assessor = users["assessor@osaa.local"]

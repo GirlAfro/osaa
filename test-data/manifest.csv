@@ -1,4 +1,4 @@
 ﻿file,criterion,contains_pan,expected_result
 text-evidence.pdf,TBD-01,true,EXTRACTED with 2 pdf_text pages
-screenshot.png,TBD-02,false,UPLOADED with no extraction pages
+screenshot.png,TBD-02,true,EXTRACTED with 1 ocr page and word bounding boxes
 blank-scan.pdf,TBD-03,false,EXTRACTED with 1 NEEDS_OCR page

@@ -94,14 +94,6 @@ class EngagementUpdate(RequestModel):
     status: EngagementStatus | None = None
 
 
-class EngagementPatch(RequestModel):
-    scope: str | None = None
-    start_date: date | None = None
-    end_date: date | None = None
-    status: EngagementStatus | None = None
-    ai_consent: bool | None = None
-
-
 class EngagementOut(ResponseModel):
     id: int
     client_name: str
@@ -115,15 +107,7 @@ class EngagementOut(ResponseModel):
     status: EngagementStatus
     created_by: int
     created_at: datetime
-    my_role: EngagementRole | None = None
-
-
-class CriterionOut(ResponseModel):
-    id: int
-    standard_version: str
-    requirement_id: str
-    title: str
-    assessment_question: str
+    my_role: EngagementRole
 
 
 class MemberAdd(RequestModel):
@@ -159,21 +143,9 @@ class EvidenceCreate(RequestModel):
     notes: str | None = None
 
 
-class EvidencePageOut(ResponseModel):
-    id: int
-    evidence_id: int
-    page_number: int
-    text: str
-    method: str
-
-
 class EvidenceOut(ResponseModel):
     id: int
     engagement_id: int
-    criterion_id: int | None
-    sha256: str | None
-    size_bytes: int | None
-    content_type: str | None
     type: EvidenceType
     title: str
     source_person: str | None
@@ -183,9 +155,7 @@ class EvidenceOut(ResponseModel):
     collected_by: int
     notes: str | None
     created_at: datetime
-    status: str
     attachments: list[AttachmentOut] = Field(default_factory=list)
-    pages: list[EvidencePageOut] = Field(default_factory=list)
 
 
 class ObservationCreate(RequestModel):

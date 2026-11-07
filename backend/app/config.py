@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     access_token_minutes: int = 120
     upload_dir: str = "./data/uploads"
     max_upload_mb: int = 10
+    max_pdf_ocr_pages: int = 20
+    max_image_pixels: int = 4000
+    ocr_confidence_threshold: float = 60.0
     cors_origins: str = "http://localhost:5173"
 
 

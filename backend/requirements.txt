@@ -9,5 +9,8 @@ argon2-cffi
 pyjwt
 python-multipart
 pypdf
+pypdfium2
+pytesseract
+Pillow
 pytest
 httpx
