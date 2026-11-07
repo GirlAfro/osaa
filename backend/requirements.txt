@@ -8,5 +8,6 @@ email-validator
 argon2-cffi
 pyjwt
 python-multipart
+pypdf
 pytest
 httpx

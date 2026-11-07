@@ -28,6 +28,7 @@ services:
       - "127.0.0.1:${BACKEND_PORT:-8001}:8000"
     volumes:
       - uploads:/app/data/uploads
+      - ./test-data:/test-data:ro
 
   frontend:
     image: node:20

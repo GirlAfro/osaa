@@ -66,6 +66,18 @@ class User(Base):
         return value.strip().lower()
 
 
+class Criterion(Base):
+    __tablename__ = "criteria"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    standard_version: Mapped[str] = mapped_column(String(20), default="4.0.1")
+    requirement_id: Mapped[str] = mapped_column(String(100))
+    title: Mapped[str] = mapped_column(String(255))
+    assessment_question: Mapped[str] = mapped_column(Text, default="")
+
+    evidence: Mapped[list["Evidence"]] = relationship(back_populates="criterion")
+
+
 class Engagement(Base):
     __tablename__ = "engagements"
 
@@ -113,6 +125,11 @@ class Evidence(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     engagement_id: Mapped[int] = mapped_column(ForeignKey("engagements.id", ondelete="CASCADE"))
+    criterion_id: Mapped[int | None] = mapped_column(ForeignKey("criteria.id", ondelete="SET NULL"), nullable=True)
+    storage_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    content_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
     type: Mapped[str] = mapped_column(String(30))
     title: Mapped[str] = mapped_column(String(255))
     source_person: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -122,14 +139,19 @@ class Evidence(Base):
     collected_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    status: Mapped[str] = mapped_column(String(20), default="UPLOADED")
 
     engagement: Mapped[Engagement] = relationship(back_populates="evidence")
+    criterion: Mapped[Criterion | None] = relationship(back_populates="evidence")
     collector: Mapped[User] = relationship(back_populates="collected_evidence", foreign_keys=[collected_by])
     attachments: Mapped[list["Attachment"]] = relationship(
         back_populates="evidence", cascade="all, delete-orphan"
     )
     observations: Mapped[list["Observation"]] = relationship(
         secondary=observation_evidence, back_populates="evidence"
+    )
+    pages: Mapped[list["EvidencePage"]] = relationship(
+        back_populates="evidence", cascade="all, delete-orphan"
     )
 
 
@@ -149,6 +171,19 @@ class Attachment(Base):
 
     evidence: Mapped[Evidence] = relationship(back_populates="attachments")
     uploader: Mapped[User] = relationship(back_populates="uploaded_attachments", foreign_keys=[uploaded_by])
+
+
+class EvidencePage(Base):
+    __tablename__ = "evidence_pages"
+    __table_args__ = (UniqueConstraint("evidence_id", "page_number", name="uq_evidence_pages_evidence_page"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("evidence.id", ondelete="CASCADE"))
+    page_number: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text, default="")
+    method: Mapped[str] = mapped_column(String(30))
+
+    evidence: Mapped[Evidence] = relationship(back_populates="pages")
 
 
 class Observation(Base):

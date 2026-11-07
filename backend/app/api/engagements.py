@@ -1,22 +1,24 @@
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user, get_membership, require_lead, require_system_role
-from app.models import Engagement, EngagementMember, User
+from app.models import Criterion, Engagement, EngagementMember, Evidence, User
 from app.schemas import (
     EngagementCreate,
     EngagementOut,
     EngagementPatch,
+    EvidenceOut,
     MemberAdd,
     MemberOut,
     SanitiseTextRequest,
     SanitiseTextResponse,
 )
 from app.services.audit import log
+from app.services.evidence import save_upload
 from app.services.masking import DETECTOR_VERSION, sanitize_pan_candidates
 
 router = APIRouter(prefix="/api/engagements", tags=["engagements"])
@@ -201,6 +203,70 @@ def remove_member(
         role=membership.role,
     )
     db.commit()
+
+
+@router.post("/{engagement_id}/evidence", response_model=EvidenceOut, status_code=status.HTTP_201_CREATED)
+def upload_evidence(
+    engagement_id: int,
+    file: UploadFile = File(...),
+    criterion_id: int | None = Form(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Evidence:
+    get_membership(db, engagement_id, user)
+    if criterion_id is not None and db.get(Criterion, criterion_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Criterion not found")
+    evidence = save_upload(file, file.content_type, engagement_id, user.id, criterion_id, db)
+    log(
+        db,
+        user,
+        "evidence_upload",
+        "evidence",
+        str(evidence.id),
+        engagement_id=engagement_id,
+        evidence_id=evidence.id,
+        sha256=evidence.sha256,
+        size_bytes=evidence.size_bytes,
+        content_type=evidence.content_type,
+        status=evidence.status,
+        criterion_id=criterion_id,
+    )
+    db.commit()
+    db.refresh(evidence)
+    return evidence
+
+
+@router.get("/{engagement_id}/evidence", response_model=list[EvidenceOut])
+def list_evidence(
+    engagement_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> list[Evidence]:
+    get_membership(db, engagement_id, user)
+    return list(
+        db.scalars(
+            select(Evidence).where(Evidence.engagement_id == engagement_id).order_by(Evidence.id)
+        ).all()
+    )
+
+
+@router.get("/{engagement_id}/evidence/{evidence_id}", response_model=EvidenceOut)
+def get_evidence(
+    engagement_id: int,
+    evidence_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Evidence:
+    get_membership(db, engagement_id, user)
+    evidence = db.scalar(
+        select(Evidence).where(
+            Evidence.id == evidence_id,
+            Evidence.engagement_id == engagement_id,
+        )
+    )
+    if evidence is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evidence not found")
+    return evidence
 
 
 @router.post("/{engagement_id}/sanitise", response_model=SanitiseTextResponse)

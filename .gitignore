@@ -225,3 +225,8 @@ __marimo__/
 .streamlit/secrets.toml
 
 Microsoft/
+
+backups/
+
+uploads/
+backend/uploads/

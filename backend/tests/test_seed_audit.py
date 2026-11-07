@@ -2,7 +2,7 @@ import pytest
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog, Base, Engagement, EngagementMember, Evidence, User
+from app.models import AuditLog, Base, Criterion, Engagement, EngagementMember, Evidence, User
 from app.seed import seed_data
 from app.security import verify_password
 from app.services.audit import log
@@ -21,6 +21,7 @@ def test_seed_is_idempotent_and_keeps_outsider_outside_engagement(
         seed_data(db)
 
         assert db.scalar(select(func.count()).select_from(User)) == 4
+        assert db.scalar(select(func.count()).select_from(Criterion)) == 3
         assert db.scalar(select(func.count()).select_from(Engagement)) == 1
         assert db.scalar(select(func.count()).select_from(EngagementMember)) == 2
         assert db.scalar(select(func.count()).select_from(Evidence)) == 3

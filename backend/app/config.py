@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 120
     upload_dir: str = "./data/uploads"
-    max_upload_mb: int = 20
+    max_upload_mb: int = 10
     cors_origins: str = "http://localhost:5173"
 
 

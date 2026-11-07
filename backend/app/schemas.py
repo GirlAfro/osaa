@@ -118,6 +118,14 @@ class EngagementOut(ResponseModel):
     my_role: EngagementRole | None = None
 
 
+class CriterionOut(ResponseModel):
+    id: int
+    standard_version: str
+    requirement_id: str
+    title: str
+    assessment_question: str
+
+
 class MemberAdd(RequestModel):
     user_id: int
     role: EngagementRole
@@ -151,9 +159,21 @@ class EvidenceCreate(RequestModel):
     notes: str | None = None
 
 
+class EvidencePageOut(ResponseModel):
+    id: int
+    evidence_id: int
+    page_number: int
+    text: str
+    method: str
+
+
 class EvidenceOut(ResponseModel):
     id: int
     engagement_id: int
+    criterion_id: int | None
+    sha256: str | None
+    size_bytes: int | None
+    content_type: str | None
     type: EvidenceType
     title: str
     source_person: str | None
@@ -163,7 +183,9 @@ class EvidenceOut(ResponseModel):
     collected_by: int
     notes: str | None
     created_at: datetime
+    status: str
     attachments: list[AttachmentOut] = Field(default_factory=list)
+    pages: list[EvidencePageOut] = Field(default_factory=list)
 
 
 class ObservationCreate(RequestModel):

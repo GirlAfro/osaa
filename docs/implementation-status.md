@@ -180,3 +180,32 @@ README instructs creating local ignored `.env` from `.env.example`; values are n
 ### Part 0 correction note — 2026-11-05
 
 The earlier 15-test result came from a stale backend container image and did not include the PAN sanitisation tests. PAN sanitisation was first verified in the Part 1 run, where all 7 PAN sanitisation tests passed. The 16th existing pre-Part-1 test is `test_health_returns_ok` in `backend/tests/test_main.py`.
+
+## Part 2 criteria, evidence upload, and PDF extraction — 2026-11-06
+
+### VERIFIED
+
+- Added a `Criterion` model with `id`, `standard_version` defaulting to `4.0.1`, `requirement_id`, `title`, and `assessment_question`.
+- Added three idempotent placeholder criteria in `backend/app/seed.py` using `TBD-01`, `TBD-02`, and `TBD-03`; no PCI DSS requirement wording was invented.
+- Added member-only evidence upload, list, and detail endpoints under `/api/engagements/{id}/evidence`.
+- Upload validation checks PDF, PNG, and JPEG signatures, enforces the configurable maximum size (default 10 MB), uses server-generated storage names, and records hash, size, content type, uploader, timestamp, optional criterion, and status.
+- PDF pages are extracted with `pdf_text`; pages without text are recorded as `NEEDS_OCR` without failing the upload. Audit events record the operation without file content.
+- Added synthetic files and manifest under `test-data/`.
+- Full backend suite executed in an isolated temporary Docker image with the worktree mounted read-only: **37 passed, 2 warnings, 105.36 seconds**. The suite included upload authorization, signature/type/size rejection, SHA-256 persistence, PDF page extraction, blank-page handling, and cleanup checks.
+
+### PRESENT BUT UNVERIFIED
+
+- The new migration has not been applied to the running PostgreSQL database, so the running application/database does not yet verify the new criteria, evidence columns, or page table.
+- The currently running backend container predates these source changes and was not restarted or replaced.
+- Frontend-to-backend evidence integration and browser rendering were not tested in this task.
+
+### MISSING
+
+- OCR implementation is intentionally not included.
+- DLP and AI processing are intentionally not included.
+
+### BLOCKED
+
+- Database verification is blocked until the migration is reviewed and separately approved for application.
+- The migration to review is `backend/alembic/versions/8b7f5c2e9a10_criteria_evidence_storage.py`; it is **created but not applied**.
+- The test run emitted two deprecation warnings: the existing Starlette/httpx TestClient warning and the deprecated FastAPI 413 status constant used by the oversized-file path.
