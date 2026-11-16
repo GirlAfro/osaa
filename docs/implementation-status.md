@@ -62,8 +62,6 @@ README instructs creating local ignored `.env` from `.env.example`; values are n
 4. Configure Python, install backend requirements, run pytest from `backend/`, then run `npm run build` from `frontend/`.
 5. Record dated pass/fail results here; never commit `.env` or expose credentials.
 
-
-
 ## Latest diagnostic update — 2026-11-03
 
 - Docker Engine access was confirmed through the existing Compose project. Backend and PostgreSQL are running; frontend is stopped with exit code 137.
@@ -74,8 +72,6 @@ README instructs creating local ignored `.env` from `.env.example`; values are n
 - Frontend metadata reports `OOMKilled=false`, no Docker state error, no memory limit, and logs show Vite reached ready state. Exit 137 therefore does not establish an OOM failure; external container termination is the leading diagnosis.
 - Detailed evidence and the safe next-step plan are in `docs/environment-diagnosis.md`.
 
-
-
 ## Latest recovery attempt — 2026-11-03
 
 - `C:\PCI_DSS_AUDIT\.env` is present and readable by the current CLI process.
@@ -85,8 +81,6 @@ README instructs creating local ignored `.env` from `.env.example`; values are n
 - Compose quiet validation and `docker compose -p pci_dss_audit -f C:\PCI_DSS_AUDIT\docker-compose.yml --env-file C:\PCI_DSS_AUDIT\.env config --quiet` were not run because required configuration is incomplete.
 - `docker compose start frontend` was not run because validation did not succeed.
 - Authorised input required: add local values for `POSTGRES_PASSWORD` and `OSAA_DEMO_PASSWORD` to the existing root `.env`. Do not replace the file or change the database password.
-
-
 
 ## Frontend recovery attempt — 2026-11-03
 
@@ -100,8 +94,6 @@ README instructs creating local ignored `.env` from `.env.example`; values are n
 - Browser rendering: NOT VERIFIED. Browser opening failed because the frontend was not listening.
 - Remaining blockers: host port `5173` cannot currently be bound, and the root Compose `.env` remains incomplete with missing names `POSTGRES_PASSWORD` and `OSAA_DEMO_PASSWORD`.
 - Next action requiring approval: diagnose the Windows/Docker port-binding restriction and select an authorised recovery path. Do not change the Compose port mapping or recreate the container without explicit approval.
-
-
 
 ## Part 0 feature inspection — 2026-11-04
 
@@ -158,7 +150,6 @@ README instructs creating local ignored `.env` from `.env.example`; values are n
 - Result: **15 passed, 1 warning, 6.67 seconds**.
 - The warning is a Starlette deprecation warning concerning the installed httpx/TestClient combination; it did not fail the suite.
 - Tests use temporary SQLite databases and dependency overrides, not the running PostgreSQL database.
-
 
 ## Part 1 engagement management implementation — 2026-11-05
 
@@ -227,15 +218,36 @@ The earlier 15-test result came from a stale backend container image and did not
 
 - The running application container was not rebuilt or restarted, so OCR is not yet verified through the currently running service.
 - The new OCR migration has not been applied to PostgreSQL.
-- Browser/frontend upload integration remains unverified.
 
-### MISSING
+- Browser/frontend upload### Detector update — v3
 
-- OCR is local English OCR only; no other language packs were added.
-- DLP and AI processing remain intentionally unchanged and absent from this scope.
+- `DETECTOR_VERSION` is now `pan-redactor-v3-luhn-windows`.
+- Text and OCR use the same run/window Luhn core. It checks every 13–19 digit window, prefers the longest non-overlapping valid windows, preserves failed candidates for later review, and records Luhn failures without storing digits.
 
-### BLOCKED
+## Part 4 PAN DLP sanitisation approval and database-at-rest controls — 2026-11-11
 
-- Applying the new schema requires separate approval. Migration to review: `backend/alembic/versions/c4d1e2f3a4b5_ocr_metadata.py`.
-- The migration adds `evidence.failure_reason` and the `evidence_page_words` table. It was shown in the worktree and **not applied**.
-- The single warning is the existing Starlette/httpx TestClient deprecation warning.
+### VERIFIED
+
+- `Evidence.status` is widened from `String(20)` to `String(40)` in the model and in the existing unapplied migration `e7f8a9b0c1d2`; no new migration was created.
+- The same migration adds nullable `sanitisation_decided_by` (FK to `users.id`), `sanitisation_decided_at` (`timestamptz`), and `sanitisation_comment` (`Text`), with reverse operations in `downgrade()`.
+- PDF text is sanitised by `sanitize_pan_candidates()` before assignment to `evidence_pages.text` in `_store_text()`.
+- OCR words belonging to a Luhn-valid 13–19 digit PAN are stored as `[PAN_REDACTED]`; bounding-box coordinates are retained. This covers split OCR words and separator-containing words while excluding date-like OCR tokens.
+- Approval and rejection persist the deciding user, UTC timestamp, and approval/rejection comment. Existing `sanitisation_approve` and `sanitisation_reject` audit events remain in place.
+- Approve, reject, sanitisation inspection, and sanitised-image access use the evidence membership guard; approval operations require membership role `assessor` or `lead`. `manual_check_confirmed=true` is enforced in the approve endpoint when `manual_check_required` is true, returning HTTP 400 otherwise.
+- Tests directly query `evidence_pages.text` and `evidence_page_words.text` after a PAN upload and reject any Luhn-valid 13–19 digit sequence.
+- The full suite ran against disposable PostgreSQL 16 with `test-data` mounted read-only: **48 passed, 1 warning, 183.41 seconds**. The warning is the existing Starlette/httpx TestClient deprecation warning.
+
+### PRESENT BUT UNVERIFIED
+
+- Migration `e7f8a9b0c1d2` remains unapplied by design; this task did not alter any database schema.
+
+## Part 5 PAN DLP union masking — 2026-11-13
+
+### VERIFIED
+
+- `_scan_group_run` now masks the union of overlapping Luhn-valid windows, preventing an adjacent number from winning selection while leaving PAN digits exposed.
+- `candidate_count` continues to report the number of non-overlapping PANs selected by the greedy scan.
+- Luhn failures that overlap a masked span no longer require manual review; standalone failures still do.
+- The detector warning now documents the supported 13–19 digit range, and `DETECTOR_VERSION` is `pan-redactor-v4-union`.
+- Added targeted leak, seeded 2000-case property, date-prefix, invalid-PAN, and OCR word-index coverage.
+- Full backend suite ran against a fresh disposable PostgreSQL 16 container with `test-data/` mounted read-only: **59 passed, 1 warning, 108.75 seconds**. No migration was run.

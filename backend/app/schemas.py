@@ -94,6 +94,14 @@ class EngagementUpdate(RequestModel):
     status: EngagementStatus | None = None
 
 
+class EngagementPatch(RequestModel):
+    scope: str | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    ai_consent: bool | None = None
+    status: EngagementStatus | None = None
+
+
 class EngagementOut(ResponseModel):
     id: int
     client_name: str
@@ -107,7 +115,15 @@ class EngagementOut(ResponseModel):
     status: EngagementStatus
     created_by: int
     created_at: datetime
-    my_role: EngagementRole
+    my_role: EngagementRole | None = None
+
+
+class CriterionOut(ResponseModel):
+    id: int
+    standard_version: str
+    requirement_id: str
+    title: str
+    assessment_question: str
 
 
 class MemberAdd(RequestModel):
@@ -133,6 +149,34 @@ class AttachmentOut(ResponseModel):
     uploaded_at: datetime
 
 
+class EvidencePageWordOut(ResponseModel):
+    id: int
+    page_id: int
+    text: str
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+class EvidencePageOut(ResponseModel):
+    id: int
+    evidence_id: int
+    page_number: int
+    text: str
+    method: str
+    ocr_confidence: float | None
+    boxes: list[EvidencePageWordOut] = Field(default_factory=list)
+
+
+class PanDetectionOut(ResponseModel):
+    id: int
+    page_id: int
+    count: int
+    method: str
+    ocr_confidence: float | None
+
+
 class EvidenceCreate(RequestModel):
     type: EvidenceType
     title: str = Field(min_length=1, max_length=255)
@@ -146,6 +190,10 @@ class EvidenceCreate(RequestModel):
 class EvidenceOut(ResponseModel):
     id: int
     engagement_id: int
+    criterion_id: int | None
+    sha256: str | None
+    size_bytes: int | None
+    content_type: str | None
     type: EvidenceType
     title: str
     source_person: str | None
@@ -155,7 +203,15 @@ class EvidenceOut(ResponseModel):
     collected_by: int
     notes: str | None
     created_at: datetime
+    status: str
+    failure_reason: str | None = None
+    manual_check_required: bool
+    redacted_image_link: str | None = None
+    sanitisation_decided_by: int | None = None
+    sanitisation_decided_at: datetime | None = None
+    sanitisation_comment: str | None = None
     attachments: list[AttachmentOut] = Field(default_factory=list)
+    pages: list[EvidencePageOut] = Field(default_factory=list)
 
 
 class ObservationCreate(RequestModel):
@@ -224,6 +280,31 @@ class SanitiseTextResponse(ResponseModel):
     candidate_count: int
     warnings: list[str] = Field(default_factory=list)
     detector_version: str
+
+
+class SanitisationApprovalRequest(RequestModel):
+    manual_check_confirmed: bool = False
+
+
+class SanitisationRejectRequest(RequestModel):
+    comment: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("comment")
+    @classmethod
+    def reject_blank_comment(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Comment must not be blank")
+        return stripped
+
+
+class SanitisationOut(ResponseModel):
+    evidence_id: int
+    status: str
+    sanitised_text: str
+    detection_counts: dict[int, int]
+    manual_check_required: bool
+    redacted_image_link: str | None
 
 
 class AuditLogOut(ResponseModel):

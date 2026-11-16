@@ -63,7 +63,7 @@ def test_member_upload_succeeds_and_hash_is_stored(client, db_session, demo_user
     assert body["sha256"] == hashlib.sha256((TEST_DATA / "screenshot.png").read_bytes()).hexdigest()
     assert body["size_bytes"] > 0
     assert body["content_type"] == "image/png"
-    assert body["status"] == "EXTRACTED"
+    assert body["status"] == "SANITISATION_PENDING"
 
 
 def test_member_can_list_and_get_evidence(client, demo_users) -> None:
@@ -87,6 +87,8 @@ def test_member_can_list_and_get_evidence(client, demo_users) -> None:
     assert list_response.status_code == 200
     assert detail_response.status_code == 200
     assert detail_response.json()["id"] == evidence_id
+    assert list_response.json()[0]["redacted_image_link"]
+    assert detail_response.json()["redacted_image_link"] == list_response.json()[0]["redacted_image_link"]
 
 
 def test_outsider_and_unauthenticated_users_are_rejected(client, demo_users) -> None:
@@ -158,7 +160,7 @@ def test_text_pdf_pages_are_extracted(client, demo_users) -> None:
 
     assert response.status_code == 201
     body = response.json()
-    assert body["status"] == "EXTRACTED"
+    assert body["status"] == "SANITISATION_PENDING"
     assert [page["page_number"] for page in body["pages"]] == [1, 2]
     assert all(page["method"] == "pdf_text" for page in body["pages"])
 
@@ -176,7 +178,7 @@ def test_blank_pdf_page_needs_ocr_without_failing(client, demo_users) -> None:
 
     assert response.status_code == 201
     body = response.json()
-    assert body["status"] == "EXTRACTED"
+    assert body["status"] == "SANITISATION_PENDING"
     assert body["pages"][0]["evidence_id"] == body["id"]
     assert body["pages"][0]["page_number"] == 1
     assert body["pages"][0]["method"] == "ocr"

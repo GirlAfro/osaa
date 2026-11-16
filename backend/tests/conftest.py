@@ -17,13 +17,15 @@ TEST_PASSWORD = "TEST_ONLY_AUTH_PASSWORD_NOT_REUSABLE"
 
 @pytest.fixture
 def db_session(tmp_path: Path) -> Generator[Session, None, None]:
+    database_url = __import__("os").environ.get("TEST_DATABASE_URL", "sqlite:///%s" % (tmp_path / "test.db"))
     engine = create_engine(
-        f"sqlite:///{tmp_path / 'test.db'}",
-        connect_args={"check_same_thread": False},
+        database_url,
+        connect_args={"check_same_thread": False} if database_url.startswith("sqlite") else {},
     )
     Base.metadata.create_all(engine)
     with Session(engine) as session:
         yield session
+    Base.metadata.drop_all(engine)
     engine.dispose()
 
 

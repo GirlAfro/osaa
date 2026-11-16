@@ -97,7 +97,7 @@ def test_multiple_occurrences_and_non_sensitive_text_are_preserved(
     assert "normal text only" in payload["sanitised_text"].lower()
 
 
-def test_invalid_or_uncertain_candidates_are_redacted_with_warning(
+def test_non_luhn_candidates_are_not_flagged_or_redacted(
     client,
     db_session,
     demo_users,
@@ -133,10 +133,8 @@ def test_invalid_or_uncertain_candidates_are_redacted_with_warning(
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["candidate_count"] == 1
-    assert "[PAN_REDACTED]" in payload["sanitised_text"]
-    assert "4111-1111-1111-1112" not in payload["sanitised_text"]
-    assert any("uncertain" in warning.lower() for warning in payload["warnings"])
+    assert payload["candidate_count"] == 0
+    assert payload["sanitised_text"] == "Card number: 4111-1111-1111-1112"
 
 
 def test_empty_and_oversized_input_are_rejected(client, db_session, demo_users) -> None:

@@ -14,8 +14,17 @@ from pytesseract import Output
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import Evidence, EvidencePage, EvidencePageWord
-from app.services.masking import sanitize_pan_candidates
+from app.models import Evidence, EvidencePage, EvidencePageWord, PanDetection
+from app.services.masking import (
+    pan_word_indexes_with_diagnostics,
+    scan_pan_candidates_with_diagnostics,
+)
+
+
+def get_ai_ready_text(evidence: Evidence) -> str:
+    if evidence.status != "SANITISATION_APPROVED":
+        raise ValueError("Evidence sanitisation must be approved before AI access")
+    return "\n".join(page.text for page in evidence.pages)
 
 ALLOWED_TYPES = {
     "application/pdf": (b"%PDF-", ".pdf"),
@@ -37,6 +46,17 @@ def upload_root() -> Path:
     except OSError:
         pass
     return root
+
+
+def redacted_image_file(evidence: Evidence) -> Path | None:
+    if not evidence.redacted_image_path:
+        return None
+    root = upload_root()
+    redacted = Path(evidence.redacted_image_path).resolve()
+    original = Path(evidence.storage_path).resolve() if evidence.storage_path else None
+    if not redacted.is_relative_to(root) or redacted == original or not redacted.is_file():
+        return None
+    return redacted
 
 
 def _raise_too_large(detail: str) -> None:
@@ -78,23 +98,66 @@ def _ocr_image(image: Image.Image) -> tuple[str, list[dict[str, int | str]], flo
             }
         )
     raw_text = " ".join(text_parts)
-    sanitised_text, candidate_count, _ = sanitize_pan_candidates(raw_text)
-    if candidate_count:
-        for word in words:
-            if any(character.isdigit() for character in str(word["text"])):
-                word["text"] = "[PAN_REDACTED]"
-    else:
-        for word in words:
-            word["text"], _, _ = sanitize_pan_candidates(str(word["text"]))
+    sanitised_text, _, _, text_luhn_failures = scan_pan_candidates_with_diagnostics(raw_text)
+    word_indexes, word_luhn_failures = pan_word_indexes_with_diagnostics(words)
+    for index in word_indexes:
+        words[index]["text"] = "[PAN_REDACTED]"
     mean_confidence = sum(confidences) / len(confidences) if confidences else 0.0
-    return sanitised_text, words, mean_confidence
+    return sanitised_text, words, mean_confidence, max(word_luhn_failures, text_luhn_failures)
 
 
-def _store_ocr(page: EvidencePage, text: str, words: list[dict[str, int | str]], confidence: float) -> None:
+def _store_ocr(
+    page: EvidencePage,
+    text: str,
+    words: list[dict[str, int | str]],
+    confidence: float,
+    luhn_failed_count: int = 0,
+) -> None:
     page.text = text
     page.method = "ocr"
     page.ocr_confidence = confidence
     page.boxes.extend(EvidencePageWord(**word) for word in words)
+    page.detections.append(
+        PanDetection(
+            count=text.count("[PAN_REDACTED]"),
+            method="ocr",
+            ocr_confidence=confidence,
+        )
+    )
+    if luhn_failed_count:
+        page.detections.append(
+            PanDetection(count=luhn_failed_count, method="luhn_failed", ocr_confidence=confidence)
+        )
+
+
+def _store_text(page: EvidencePage, text: str) -> int:
+    sanitised, count, _, luhn_failed_count = scan_pan_candidates_with_diagnostics(text)
+    page.text = sanitised
+    page.detections.append(
+        PanDetection(count=count, method="pdf_text", ocr_confidence=None)
+    )
+    if luhn_failed_count:
+        page.detections.append(PanDetection(count=luhn_failed_count, method="luhn_failed", ocr_confidence=None))
+    return luhn_failed_count
+
+
+def _unpack_ocr_result(result: tuple[object, ...]) -> tuple[str, list[dict[str, int | str]], float, int]:
+    text, words, confidence = result[:3]
+    luhn_failed_count = int(result[3]) if len(result) > 3 else 0
+    return str(text), list(words), float(confidence), luhn_failed_count
+
+
+def _redact_image(source: Path, words: list[dict[str, int | str]], destination: Path) -> None:
+    with Image.open(source) as image:
+        redacted = image.convert("RGB")
+        from PIL import ImageDraw
+
+        draw = ImageDraw.Draw(redacted)
+        for word in words:
+            if word["text"] == "[PAN_REDACTED]":
+                x, y = int(word["x"]), int(word["y"])
+                draw.rectangle((x, y, x + int(word["width"]), y + int(word["height"])), fill="black")
+        redacted.save(destination, format="PNG")
 
 
 def _ocr_pdf_page(path: Path, page_number: int) -> tuple[str, list[dict[str, int | str]], float]:
@@ -116,7 +179,7 @@ def _extract_pages(evidence: Evidence, path: Path, detected_type: str, db: Sessi
         Image.MAX_IMAGE_PIXELS = settings.max_image_pixels * settings.max_image_pixels
         try:
             with Image.open(path) as image:
-                text, words, confidence = _ocr_image(image)
+                text, words, confidence, luhn_failed_count = _unpack_ocr_result(_ocr_image(image))
         except Image.DecompressionBombError as exc:
             raise HTTPException(
                 status_code=status.HTTP_413_CONTENT_TOO_LARGE,
@@ -124,9 +187,14 @@ def _extract_pages(evidence: Evidence, path: Path, detected_type: str, db: Sessi
             ) from exc
         page = EvidencePage(evidence_id=evidence.id, page_number=1, text="", method="ocr")
         evidence.pages.append(page)
-        _store_ocr(page, text, words, confidence)
-        evidence.manual_check_required = confidence < settings.ocr_confidence_threshold
-        evidence.status = "EXTRACTED"
+        _store_ocr(page, text, words, confidence, luhn_failed_count)
+        redacted_path = upload_root() / f"{uuid.uuid4().hex}.redacted.png"
+        _redact_image(path, words, redacted_path)
+        evidence.redacted_image_path = str(redacted_path)
+        evidence.manual_check_required = (
+            confidence < settings.ocr_confidence_threshold or luhn_failed_count > 0
+        )
+        evidence.status = "SANITISATION_PENDING"
         return
 
     reader = PdfReader(str(path))
@@ -138,19 +206,26 @@ def _extract_pages(evidence: Evidence, path: Path, detected_type: str, db: Sessi
         page_record = EvidencePage(
             evidence_id=evidence.id,
             page_number=page_number,
-            text=text,
+            text="",
             method="pdf_text" if text else "NEEDS_OCR",
         )
         evidence.pages.append(page_record)
         db.flush()
         if not text:
-            ocr_text, words, confidence = _ocr_pdf_page(path, page_number)
-            _store_ocr(page_record, ocr_text, words, confidence)
+            ocr_text, words, confidence, luhn_failed_count = _unpack_ocr_result(
+                _ocr_pdf_page(path, page_number)
+            )
+            _store_ocr(page_record, ocr_text, words, confidence, luhn_failed_count)
             ocr_confidences.append(confidence)
-    evidence.manual_check_required = any(
+            if luhn_failed_count:
+                evidence.manual_check_required = True
+        else:
+            if _store_text(page_record, text):
+                evidence.manual_check_required = True
+    evidence.manual_check_required = evidence.manual_check_required or any(
         confidence < settings.ocr_confidence_threshold for confidence in ocr_confidences
     )
-    evidence.status = "EXTRACTED"
+    evidence.status = "SANITISATION_PENDING"
 
 
 def save_upload(
