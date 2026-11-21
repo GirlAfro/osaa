@@ -141,6 +141,30 @@ class MemberRolePatch(RequestModel):
     engagement_role: EngagementRole
 
 
+class EngagementScopeUpdate(RequestModel):
+    criterion_ids: list[int] = Field(default_factory=list)
+
+
+class AIConsentCreate(RequestModel):
+    consent_date: datetime
+    given_by_name: str = Field(min_length=1, max_length=200)
+    given_by_role: str = Field(min_length=1, max_length=200)
+    scope_of_ai_use: str = Field(min_length=1)
+    withdrawn: bool = False
+
+
+class AIConsentOut(ResponseModel):
+    id: int
+    engagement_id: int
+    consent_date: datetime
+    given_by_name: str
+    given_by_role: str
+    scope_of_ai_use: str
+    withdrawn: bool
+    recorded_by: int
+    recorded_at: datetime
+
+
 class MemberOut(ResponseModel):
     id: int
     engagement_id: int

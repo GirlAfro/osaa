@@ -5,9 +5,9 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 from app.database import get_db
-from app.deps import get_current_user, get_membership, require_lead
-from app.models import Criterion, Engagement, EngagementMember, Evidence, EvidencePage, User
-from app.schemas import EngagementCreate, EngagementOut, EngagementPatch, EvidenceOut, MemberAdd, MemberOut, MemberRolePatch, SanitisationApprovalRequest, SanitisationOut, SanitisationRejectRequest, SanitiseTextRequest, SanitiseTextResponse
+from app.deps import get_current_user, get_membership, require_in_scope, require_lead
+from app.models import AIConsent, Criterion, Engagement, EngagementMember, EngagementScope, Evidence, EvidencePage, User
+from app.schemas import AIConsentCreate, AIConsentOut, CriterionOut, EngagementCreate, EngagementOut, EngagementPatch, EngagementScopeUpdate, EvidenceOut, MemberAdd, MemberOut, MemberRolePatch, SanitisationApprovalRequest, SanitisationOut, SanitisationRejectRequest, SanitiseTextRequest, SanitiseTextResponse
 from app.services.audit import log
 from app.services.evidence import redacted_image_file, save_upload
 from app.services.masking import DETECTOR_VERSION, sanitize_pan_candidates
@@ -101,10 +101,59 @@ def change_member_role(engagement_id: int, user_id: int, payload: MemberRolePatc
         log(db, user, "member_role_change", "engagement_member", str(member.id), engagement_id=engagement_id, user_id=user_id, previous_role=previous_role, role=member.role)
     db.commit(); db.refresh(member); return member
 
+
+def _scope_criteria(db: Session, engagement_id: int) -> list[Criterion]:
+    rows = list(db.scalars(select(EngagementScope).where(EngagementScope.engagement_id == engagement_id).order_by(EngagementScope.id)).all())
+    if not rows:
+        return []
+    criteria = {criterion.id: criterion for criterion in db.scalars(select(Criterion).where(Criterion.id.in_([row.criterion_id for row in rows]))).all()}
+    return [criteria[row.criterion_id] for row in rows if row.criterion_id in criteria]
+
+
+@router.put("/{engagement_id}/scope", response_model=list[CriterionOut])
+def replace_scope(engagement_id: int, payload: EngagementScopeUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[Criterion]:
+    require_lead(db, engagement_id, user)
+    criterion_ids = list(dict.fromkeys(payload.criterion_ids))
+    criteria = {criterion.id: criterion for criterion in db.scalars(select(Criterion).where(Criterion.id.in_(criterion_ids))).all()} if criterion_ids else {}
+    if len(criteria) != len(criterion_ids):
+        raise HTTPException(status_code=422, detail="Unknown criterion id")
+    existing = list(db.scalars(select(EngagementScope).where(EngagementScope.engagement_id == engagement_id)).all())
+    for row in existing:
+        db.delete(row)
+    for criterion_id in criterion_ids:
+        db.add(EngagementScope(engagement_id=engagement_id, criterion_id=criterion_id, added_by=user.id))
+    log(db, user, "scope_updated", "engagement_scope", str(engagement_id), engagement_id=engagement_id, criterion_ids=criterion_ids)
+    db.commit()
+    return [criteria[criterion_id] for criterion_id in criterion_ids]
+
+
+@router.get("/{engagement_id}/scope", response_model=list[CriterionOut])
+def read_scope(engagement_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[Criterion]:
+    get_membership(db, engagement_id, user)
+    return _scope_criteria(db, engagement_id)
+
+
+@router.post("/{engagement_id}/ai-consent", response_model=AIConsentOut, status_code=201)
+def record_ai_consent(engagement_id: int, payload: AIConsentCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> AIConsent:
+    require_lead(db, engagement_id, user)
+    record = AIConsent(**payload.model_dump(), engagement_id=engagement_id, recorded_by=user.id)
+    db.add(record); db.flush()
+    log(db, user, "ai_consent_withdrawn" if record.withdrawn else "ai_consent_recorded", "ai_consent", str(record.id), engagement_id=engagement_id)
+    db.commit(); db.refresh(record)
+    return record
+
+
+@router.get("/{engagement_id}/ai-consent", response_model=list[AIConsentOut])
+def read_ai_consent(engagement_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[AIConsent]:
+    get_membership(db, engagement_id, user)
+    return list(db.scalars(select(AIConsent).where(AIConsent.engagement_id == engagement_id).order_by(AIConsent.id.desc())).all())
+
 @router.post("/{engagement_id}/evidence", response_model=EvidenceOut, status_code=201)
 def upload_evidence(engagement_id: int, file: UploadFile = File(...), criterion_id: int | None = Form(default=None), db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> Evidence:
     get_membership(db, engagement_id, user)
-    if criterion_id is not None and db.get(Criterion, criterion_id) is None: raise HTTPException(status_code=404, detail="Criterion not found")
+    if criterion_id is not None:
+        if db.get(Criterion, criterion_id) is None: raise HTTPException(status_code=422, detail="Unknown criterion id")
+        require_in_scope(db, engagement_id, criterion_id)
     item = save_upload(file, file.content_type, engagement_id, user.id, criterion_id, db); log(db, user, "evidence_upload", "evidence", str(item.id), engagement_id=engagement_id, evidence_id=item.id, sha256=item.sha256, size_bytes=item.size_bytes, content_type=item.content_type, status=item.status, criterion_id=criterion_id); db.commit(); db.refresh(item); return _evidence_out(item, engagement_id)
 
 @router.get("/{engagement_id}/evidence", response_model=list[EvidenceOut])

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
@@ -21,6 +21,20 @@ def test_deactivation_rejects_an_existing_token(client, db_session, demo_users):
     admin_headers = login_headers(client, demo_users["admin"].email)
     assert client.patch(f"/api/users/{demo_users['assessor'].id}", headers=admin_headers, json={"is_active": False}).status_code == 200
     assert client.get("/api/auth/me", headers=headers).status_code == 401
+
+
+def test_expired_token_is_rejected_without_sleep(client, demo_users):
+    frozen = datetime.now(UTC) - timedelta(minutes=16)
+    token = create_access_token(demo_users["admin"].id, now=frozen)
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_successful_login_resets_failed_attempt_counter(client, db_session, demo_users):
+    user = demo_users["admin"]
+    user.failed_login_attempts = 3
+    db_session.commit()
+    assert client.post("/api/auth/login", data={"username": user.email, "password": TEST_PASSWORD}).status_code == 200
+    assert user.failed_login_attempts == 0
 
 
 def test_lockout_at_ten_failures_and_expiry_resets(client, db_session, demo_users):

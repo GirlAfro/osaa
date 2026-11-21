@@ -1,4 +1,5 @@
 import pytest
+from sqlalchemy import func, select
 
 from app.models import AuditLog, User
 from app.security import hash_password
@@ -28,6 +29,18 @@ def test_non_admin_cannot_manage_users(client, demo_users):
     headers = login_headers(client, demo_users["assessor"].email)
     assert client.get(f"/api/users/{demo_users['admin'].id}", headers=headers).status_code == 403
     assert client.patch(f"/api/users/{demo_users['admin'].id}", headers=headers, json={"is_active": False}).status_code == 403
+
+
+def test_duplicate_email_returns_409_without_creating_second_user(client, db_session, demo_users):
+    admin_headers = login_headers(client, demo_users["admin"].email)
+    email = "duplicate@example.test"
+    assert create_user(client, admin_headers, email).status_code == 201
+
+    duplicate = create_user(client, admin_headers, email)
+
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"] == "A user with this e-mail already exists"
+    assert db_session.scalar(select(func.count()).select_from(User).where(User.email == email)) == 1
 
 
 @pytest.mark.parametrize("password,status", [("x" * 11, 422), ("x" * 12, 201), ("x" * 13, 201)])

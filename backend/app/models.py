@@ -126,6 +126,31 @@ class EngagementMember(Base):
     user: Mapped[User] = relationship(back_populates="memberships")
 
 
+class EngagementScope(Base):
+    __tablename__ = "engagement_scope"
+    __table_args__ = (UniqueConstraint("engagement_id", "criterion_id", name="uq_engagement_scope_engagement_criterion"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    engagement_id: Mapped[int] = mapped_column(ForeignKey("engagements.id", ondelete="CASCADE"))
+    criterion_id: Mapped[int] = mapped_column(ForeignKey("criteria.id", ondelete="RESTRICT"))
+    added_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class AIConsent(Base):
+    __tablename__ = "ai_consent"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    engagement_id: Mapped[int] = mapped_column(ForeignKey("engagements.id", ondelete="CASCADE"))
+    consent_date: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    given_by_name: Mapped[str] = mapped_column(String(200))
+    given_by_role: Mapped[str] = mapped_column(String(200))
+    scope_of_ai_use: Mapped[str] = mapped_column(Text)
+    withdrawn: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
 class Evidence(Base):
     __tablename__ = "evidence"
 

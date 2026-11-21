@@ -32,7 +32,7 @@ def create_user(
     if existing_user is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A user with this email already exists",
+            detail="A user with this e-mail already exists",
         )
 
     user = User(

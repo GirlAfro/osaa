@@ -2,11 +2,11 @@ from collections.abc import Callable
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import select
+from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import EngagementMember, User
+from app.models import AIConsent, EngagementMember, EngagementScope, User
 from app.security import decode_access_token_details
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
@@ -70,3 +70,27 @@ def require_lead(db: Session, engagement_id: int, user: User) -> EngagementMembe
             detail="Lead role required",
         )
     return membership
+
+
+def require_in_scope(db: Session, engagement_id: int, criterion_id: int) -> EngagementScope:
+    scope = db.scalar(
+        select(EngagementScope).where(
+            EngagementScope.engagement_id == engagement_id,
+            EngagementScope.criterion_id == criterion_id,
+        )
+    )
+    if scope is None:
+        raise HTTPException(status_code=422, detail="Criterion is outside the engagement scope")
+    return scope
+
+
+def require_ai_consent(db: Session, engagement_id: int) -> AIConsent:
+    consent = db.scalar(
+        select(AIConsent)
+        .where(AIConsent.engagement_id == engagement_id)
+        .order_by(desc(AIConsent.id))
+        .limit(1)
+    )
+    if consent is None or consent.withdrawn:
+        raise HTTPException(status_code=409, detail="AI consent not recorded")
+    return consent
