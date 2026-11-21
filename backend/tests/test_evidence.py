@@ -22,11 +22,12 @@ def isolated_upload_directory(tmp_path, monkeypatch):
     assert not upload_dir.exists()
 
 
-def create_engagement(client, demo_users) -> int:
+def create_engagement(client, lead_assessor) -> int:
     response = client.post(
         "/api/engagements",
-        headers=login_headers(client, demo_users["admin"].email),
+        headers=login_headers(client, lead_assessor.email),
         json={
+            "lead_user_id": lead_assessor.id,
             "client_name": "Evidence test engagement",
             "location": "London",
             "purpose": "Evidence testing",
@@ -47,12 +48,12 @@ def upload(client, engagement_id: int, headers: dict[str, str], filename: str, c
     )
 
 
-def test_member_upload_succeeds_and_hash_is_stored(client, db_session, demo_users) -> None:
-    engagement_id = create_engagement(client, demo_users)
+def test_member_upload_succeeds_and_hash_is_stored(client, db_session, demo_users, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
     response = upload(
         client,
         engagement_id,
-        login_headers(client, demo_users["admin"].email),
+        login_headers(client, lead_assessor.email),
         "screenshot.png",
         "image/png",
         (TEST_DATA / "screenshot.png").read_bytes(),
@@ -66,9 +67,9 @@ def test_member_upload_succeeds_and_hash_is_stored(client, db_session, demo_user
     assert body["status"] == "SANITISATION_PENDING"
 
 
-def test_member_can_list_and_get_evidence(client, demo_users) -> None:
-    engagement_id = create_engagement(client, demo_users)
-    headers = login_headers(client, demo_users["admin"].email)
+def test_member_can_list_and_get_evidence(client, demo_users, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
+    headers = login_headers(client, lead_assessor.email)
     upload_response = upload(
         client,
         engagement_id,
@@ -91,8 +92,8 @@ def test_member_can_list_and_get_evidence(client, demo_users) -> None:
     assert detail_response.json()["redacted_image_link"] == list_response.json()[0]["redacted_image_link"]
 
 
-def test_outsider_and_unauthenticated_users_are_rejected(client, demo_users) -> None:
-    engagement_id = create_engagement(client, demo_users)
+def test_outsider_and_unauthenticated_users_are_rejected(client, demo_users, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
     content = (TEST_DATA / "screenshot.png").read_bytes()
 
     unauthenticated = upload(client, engagement_id, {}, "screenshot.png", "image/png", content)
@@ -117,13 +118,13 @@ def test_outsider_and_unauthenticated_users_are_rejected(client, demo_users) -> 
     ],
 )
 def test_signature_or_declared_type_is_required(
-    client, demo_users, filename: str, content_type: str, content: bytes
+    client, demo_users, lead_assessor, filename: str, content_type: str, content: bytes
 ) -> None:
-    engagement_id = create_engagement(client, demo_users)
+    engagement_id = create_engagement(client, lead_assessor)
     response = upload(
         client,
         engagement_id,
-        login_headers(client, demo_users["admin"].email),
+        login_headers(client, lead_assessor.email),
         filename,
         content_type,
         content,
@@ -132,13 +133,13 @@ def test_signature_or_declared_type_is_required(
     assert response.status_code == 415
 
 
-def test_oversized_file_is_rejected(client, demo_users, monkeypatch) -> None:
+def test_oversized_file_is_rejected(client, demo_users, lead_assessor, monkeypatch) -> None:
     monkeypatch.setattr(settings, "max_upload_mb", 0)
-    engagement_id = create_engagement(client, demo_users)
+    engagement_id = create_engagement(client, lead_assessor)
     response = upload(
         client,
         engagement_id,
-        login_headers(client, demo_users["admin"].email),
+        login_headers(client, lead_assessor.email),
         "screenshot.png",
         "image/png",
         b"x",
@@ -147,12 +148,12 @@ def test_oversized_file_is_rejected(client, demo_users, monkeypatch) -> None:
     assert response.status_code == 413
 
 
-def test_text_pdf_pages_are_extracted(client, demo_users) -> None:
-    engagement_id = create_engagement(client, demo_users)
+def test_text_pdf_pages_are_extracted(client, demo_users, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
     response = upload(
         client,
         engagement_id,
-        login_headers(client, demo_users["admin"].email),
+        login_headers(client, lead_assessor.email),
         "text-evidence.pdf",
         "application/pdf",
         (TEST_DATA / "text-evidence.pdf").read_bytes(),
@@ -165,12 +166,12 @@ def test_text_pdf_pages_are_extracted(client, demo_users) -> None:
     assert all(page["method"] == "pdf_text" for page in body["pages"])
 
 
-def test_blank_pdf_page_needs_ocr_without_failing(client, demo_users) -> None:
-    engagement_id = create_engagement(client, demo_users)
+def test_blank_pdf_page_needs_ocr_without_failing(client, demo_users, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
     response = upload(
         client,
         engagement_id,
-        login_headers(client, demo_users["admin"].email),
+        login_headers(client, lead_assessor.email),
         "blank-scan.pdf",
         "application/pdf",
         (TEST_DATA / "blank-scan.pdf").read_bytes(),
@@ -184,12 +185,12 @@ def test_blank_pdf_page_needs_ocr_without_failing(client, demo_users) -> None:
     assert body["pages"][0]["method"] == "ocr"
 
 
-def test_png_is_ocrd_with_pan_and_bounding_boxes(client, demo_users) -> None:
-    engagement_id = create_engagement(client, demo_users)
+def test_png_is_ocrd_with_pan_and_bounding_boxes(client, demo_users, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
     response = upload(
         client,
         engagement_id,
-        login_headers(client, demo_users["admin"].email),
+        login_headers(client, lead_assessor.email),
         "screenshot.png",
         "image/png",
         (TEST_DATA / "screenshot.png").read_bytes(),
@@ -205,7 +206,7 @@ def test_png_is_ocrd_with_pan_and_bounding_boxes(client, demo_users) -> None:
     assert {"text", "x", "y", "width", "height"} <= body["pages"][0]["boxes"][0].keys()
 
 
-def test_pdf_page_limit_is_enforced(client, demo_users) -> None:
+def test_pdf_page_limit_is_enforced(client, demo_users, lead_assessor) -> None:
     reader = PdfReader(str(TEST_DATA / "blank-scan.pdf"))
     writer = PdfWriter()
     for _ in range(21):
@@ -213,11 +214,11 @@ def test_pdf_page_limit_is_enforced(client, demo_users) -> None:
     output = __import__("io").BytesIO()
     writer.write(output)
 
-    engagement_id = create_engagement(client, demo_users)
+    engagement_id = create_engagement(client, lead_assessor)
     response = upload(
         client,
         engagement_id,
-        login_headers(client, demo_users["admin"].email),
+        login_headers(client, lead_assessor.email),
         "too-many-pages.pdf",
         "application/pdf",
         output.getvalue(),
@@ -227,13 +228,13 @@ def test_pdf_page_limit_is_enforced(client, demo_users) -> None:
     assert "20 pages" in response.json()["detail"]
 
 
-def test_image_pixel_limit_is_enforced(client, demo_users, monkeypatch) -> None:
+def test_image_pixel_limit_is_enforced(client, demo_users, lead_assessor, monkeypatch) -> None:
     monkeypatch.setattr(settings, "max_image_pixels", 10)
-    engagement_id = create_engagement(client, demo_users)
+    engagement_id = create_engagement(client, lead_assessor)
     response = upload(
         client,
         engagement_id,
-        login_headers(client, demo_users["admin"].email),
+        login_headers(client, lead_assessor.email),
         "screenshot.png",
         "image/png",
         (TEST_DATA / "screenshot.png").read_bytes(),
@@ -243,16 +244,16 @@ def test_image_pixel_limit_is_enforced(client, demo_users, monkeypatch) -> None:
     assert "pixel" in response.json()["detail"]
 
 
-def test_ocr_failure_sets_failed_status(client, demo_users, monkeypatch) -> None:
+def test_ocr_failure_sets_failed_status(client, demo_users, lead_assessor, monkeypatch) -> None:
     def fail(*args, **kwargs):
         raise RuntimeError("synthetic OCR failure")
 
     monkeypatch.setattr(evidence_service, "_extract_pages", fail)
-    engagement_id = create_engagement(client, demo_users)
+    engagement_id = create_engagement(client, lead_assessor)
     response = upload(
         client,
         engagement_id,
-        login_headers(client, demo_users["admin"].email),
+        login_headers(client, lead_assessor.email),
         "screenshot.png",
         "image/png",
         (TEST_DATA / "screenshot.png").read_bytes(),
@@ -263,17 +264,17 @@ def test_ocr_failure_sets_failed_status(client, demo_users, monkeypatch) -> None
     assert response.json()["failure_reason"] == "OCR processing failed"
 
 
-def test_low_ocr_confidence_requires_manual_check(client, demo_users, monkeypatch) -> None:
+def test_low_ocr_confidence_requires_manual_check(client, demo_users, lead_assessor, monkeypatch) -> None:
     monkeypatch.setattr(
         evidence_service,
         "_ocr_image",
         lambda image: ("safe text", [{"text": "safe", "x": 1, "y": 2, "width": 3, "height": 4}], 42.0),
     )
-    engagement_id = create_engagement(client, demo_users)
+    engagement_id = create_engagement(client, lead_assessor)
     response = upload(
         client,
         engagement_id,
-        login_headers(client, demo_users["admin"].email),
+        login_headers(client, lead_assessor.email),
         "screenshot.png",
         "image/png",
         (TEST_DATA / "screenshot.png").read_bytes(),

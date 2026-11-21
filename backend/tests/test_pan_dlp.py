@@ -132,21 +132,27 @@ def test_window_detection_masks_two_pans_on_one_line() -> None:
     assert count == 2
 
 
-def _create_engagement(client, demo_users) -> int:
+def _create_engagement(client, lead_assessor) -> int:
     response = client.post(
         "/api/engagements",
-        headers=login_headers(client, demo_users["admin"].email),
-        json={"client_name": "DLP test", "location": "London", "purpose": "Test", "scope": "Test", "start_date": "2026-01-01", "end_date": "2026-01-02"},
+        headers=login_headers(client, lead_assessor.email),
+        json={"lead_user_id": lead_assessor.id, "client_name": "DLP test", "location": "London", "purpose": "Test", "scope": "Test", "start_date": "2026-01-01", "end_date": "2026-01-02"},
     )
     assert response.status_code == 201
     return response.json()["id"]
 
 
-def test_pdf_text_is_sanitised_and_ai_is_blocked_until_approved(client, db_session, demo_users) -> None:
-    engagement_id = _create_engagement(client, demo_users)
+def _add_assessor_member(db_session, engagement_id: int, demo_users) -> None:
+    from app.models import EngagementMember
+    db_session.add(EngagementMember(engagement_id=engagement_id, user_id=demo_users["assessor"].id, role="assessor"))
+    db_session.commit()
+
+
+def test_pdf_text_is_sanitised_and_ai_is_blocked_until_approved(client, db_session, demo_users, lead_assessor) -> None:
+    engagement_id = _create_engagement(client, lead_assessor)
     response = client.post(
         f"/api/engagements/{engagement_id}/evidence",
-        headers=login_headers(client, demo_users["admin"].email),
+        headers=login_headers(client, lead_assessor.email),
         files={"file": ("text-evidence.pdf", (Path(__file__).parents[2] / "test-data" / "text-evidence.pdf").read_bytes(), "application/pdf")},
     )
     assert response.status_code == 201
@@ -162,18 +168,19 @@ def test_pdf_text_is_sanitised_and_ai_is_blocked_until_approved(client, db_sessi
         raise AssertionError("unapproved evidence reached AI text service")
 
 
-def test_image_redaction_approval_audit_and_outsider_404(client, db_session, demo_users, monkeypatch, tmp_path) -> None:
+def test_image_redaction_approval_audit_and_outsider_404(client, db_session, demo_users, lead_assessor, monkeypatch, tmp_path) -> None:
     from app.services import evidence as evidence_service
     monkeypatch.setattr(evidence_service, "_ocr_image", lambda image: ("Card [PAN_REDACTED]", [{"text": "[PAN_REDACTED]", "x": 10, "y": 10, "width": 80, "height": 20}], 90.0))
-    engagement_id = _create_engagement(client, demo_users)
-    upload = client.post(f"/api/engagements/{engagement_id}/evidence", headers=login_headers(client, demo_users["admin"].email), files={"file": ("screenshot.png", (Path(__file__).parents[2] / "test-data" / "screenshot.png").read_bytes(), "image/png")})
+    engagement_id = _create_engagement(client, lead_assessor)
+    _add_assessor_member(db_session, engagement_id, demo_users)
+    upload = client.post(f"/api/engagements/{engagement_id}/evidence", headers=login_headers(client, demo_users["assessor"].email), files={"file": ("screenshot.png", (Path(__file__).parents[2] / "test-data" / "screenshot.png").read_bytes(), "image/png")})
     assert upload.status_code == 201
     evidence_id = upload.json()["id"]
-    check = client.get(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation", headers=login_headers(client, demo_users["admin"].email))
+    check = client.get(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation", headers=login_headers(client, lead_assessor.email))
     assert check.json()["redacted_image_link"]
-    image = client.get(check.json()["redacted_image_link"], headers=login_headers(client, demo_users["admin"].email))
+    image = client.get(check.json()["redacted_image_link"], headers=login_headers(client, lead_assessor.email))
     assert image.status_code == 200
-    approved = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", headers=login_headers(client, demo_users["admin"].email), json={})
+    approved = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", headers=login_headers(client, lead_assessor.email), json={})
     assert approved.status_code == 200
     assert approved.json()["status"] == "SANITISATION_APPROVED"
     assert db_session.scalar(select(AuditLog).where(AuditLog.action == "sanitisation_approve")) is not None
@@ -183,42 +190,52 @@ def test_image_redaction_approval_audit_and_outsider_404(client, db_session, dem
     assert denied.status_code == 404
 
 
-def test_approved_redacted_image_is_member_only_and_links_are_exposed(client, db_session, demo_users, monkeypatch) -> None:
+def test_approved_redacted_image_is_member_only_and_links_are_exposed(client, db_session, demo_users, lead_assessor, monkeypatch) -> None:
     from app.services import evidence as evidence_service
     monkeypatch.setattr(evidence_service, "_ocr_image", lambda image: ("Card [PAN_REDACTED]", [{"text": "[PAN_REDACTED]", "x": 10, "y": 10, "width": 80, "height": 20}], 90.0))
-    engagement_id = _create_engagement(client, demo_users)
-    headers = login_headers(client, demo_users["admin"].email)
+    engagement_id = _create_engagement(client, lead_assessor)
+    _add_assessor_member(db_session, engagement_id, demo_users)
+    headers = login_headers(client, demo_users["assessor"].email)
+    lead_headers = login_headers(client, lead_assessor.email)
     original = (Path(__file__).parents[2] / "test-data" / "screenshot.png").read_bytes()
     upload = client.post(f"/api/engagements/{engagement_id}/evidence", headers=headers, files={"file": ("screenshot.png", original, "image/png")})
     evidence_id = upload.json()["id"]
     link = upload.json()["redacted_image_link"]
     assert link
-    assert client.get(f"/api/engagements/{engagement_id}/evidence", headers=headers).json()[0]["redacted_image_link"] == link
-    assert client.get(f"/api/engagements/{engagement_id}/evidence/{evidence_id}", headers=headers).json()["redacted_image_link"] == link
-    approved = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", headers=headers, json={})
+    assert client.get(f"/api/engagements/{engagement_id}/evidence", headers=lead_headers).json()[0]["redacted_image_link"] == link
+    assert client.get(f"/api/engagements/{engagement_id}/evidence/{evidence_id}", headers=lead_headers).json()["redacted_image_link"] == link
+    approved = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", headers=lead_headers, json={})
     assert approved.status_code == 200
-    image = client.get(link, headers=headers)
+    image = client.get(link, headers=lead_headers)
     assert image.status_code == 200
     assert image.headers["content-type"].startswith("image/png")
     assert image.content != original
-    non_member = client.get(link, headers=login_headers(client, demo_users["assessor"].email))
+    assessor_image = client.get(link, headers=headers)
+    assert assessor_image.status_code == 200
+    assert assessor_image.headers["content-type"].startswith("image/png")
+    non_member_user = User(email="nonmember@example.test", full_name="Non-member", password_hash=hash_password(TEST_PASSWORD), role="assessor")
+    db_session.add(non_member_user)
+    db_session.commit()
+    non_member = client.get(link, headers=login_headers(client, non_member_user.email))
     assert non_member.status_code == 404
 
 
 @pytest.mark.parametrize("comment", [" ", "   "])
-def test_reject_whitespace_comment_returns_422_without_changing_status(client, db_session, demo_users, monkeypatch, comment) -> None:
+def test_reject_whitespace_comment_returns_422_without_changing_status(client, db_session, demo_users, lead_assessor, monkeypatch, comment) -> None:
     from app.services import evidence as evidence_service
     monkeypatch.setattr(evidence_service, "_ocr_image", lambda image: ("safe", [{"text": "safe", "x": 1, "y": 1, "width": 10, "height": 10}], 42.0))
-    engagement_id = _create_engagement(client, demo_users)
-    headers = login_headers(client, demo_users["admin"].email)
+    engagement_id = _create_engagement(client, lead_assessor)
+    _add_assessor_member(db_session, engagement_id, demo_users)
+    headers = login_headers(client, demo_users["assessor"].email)
+    lead_headers = login_headers(client, lead_assessor.email)
     upload = client.post(f"/api/engagements/{engagement_id}/evidence", headers=headers, files={"file": ("screenshot.png", (Path(__file__).parents[2] / "test-data" / "screenshot.png").read_bytes(), "image/png")})
     evidence_id = upload.json()["id"]
-    reject = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/reject", headers=headers, json={"comment": comment})
+    reject = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/reject", headers=lead_headers, json={"comment": comment})
     assert reject.status_code == 422
     assert db_session.get(__import__("app.models", fromlist=["Evidence"]).Evidence, evidence_id).status == "SANITISATION_PENDING"
 
 
-def test_postgresql_upload_persists_no_luhn_valid_pan_in_page_tables(client, db_session, demo_users, monkeypatch) -> None:
+def test_postgresql_upload_persists_no_luhn_valid_pan_in_page_tables(client, db_session, demo_users, lead_assessor, monkeypatch) -> None:
     monkeypatch.setattr(
         __import__("app.services.evidence", fromlist=["_ocr_image"]),
         "_ocr_image",
@@ -231,10 +248,10 @@ def test_postgresql_upload_persists_no_luhn_valid_pan_in_page_tables(client, db_
             90.0,
         ),
     )
-    engagement_id = _create_engagement(client, demo_users)
+    engagement_id = _create_engagement(client, lead_assessor)
     response = client.post(
         f"/api/engagements/{engagement_id}/evidence",
-        headers=login_headers(client, demo_users["admin"].email),
+        headers=login_headers(client, lead_assessor.email),
         files={"file": ("screenshot.png", (Path(__file__).parents[2] / "test-data" / "screenshot.png").read_bytes(), "image/png")},
     )
     assert response.status_code == 201
@@ -245,30 +262,32 @@ def test_postgresql_upload_persists_no_luhn_valid_pan_in_page_tables(client, db_
             assert not _luhn_check(re.sub(r"[ -]", "", candidate)), stored
 
 
-def test_postgresql_approval_persists_status_and_decision_record(client, db_session, demo_users, monkeypatch) -> None:
+def test_postgresql_approval_persists_status_and_decision_record(client, db_session, demo_users, lead_assessor, monkeypatch) -> None:
     if db_session.get_bind().dialect.name != "postgresql":
         pytest.skip("requires PostgreSQL")
     monkeypatch.setattr(__import__("app.services.evidence", fromlist=["_ocr_image"]), "_ocr_image", lambda image: ("safe", [{"text": "safe", "x": 1, "y": 1, "width": 10, "height": 10}], 90.0))
-    engagement_id = _create_engagement(client, demo_users)
-    uploaded = client.post(f"/api/engagements/{engagement_id}/evidence", headers=login_headers(client, demo_users["admin"].email), files={"file": ("screenshot.png", (Path(__file__).parents[2] / "test-data" / "screenshot.png").read_bytes(), "image/png")})
+    engagement_id = _create_engagement(client, lead_assessor)
+    _add_assessor_member(db_session, engagement_id, demo_users)
+    uploaded = client.post(f"/api/engagements/{engagement_id}/evidence", headers=login_headers(client, demo_users["assessor"].email), files={"file": ("screenshot.png", (Path(__file__).parents[2] / "test-data" / "screenshot.png").read_bytes(), "image/png")})
     evidence_id = uploaded.json()["id"]
-    approved = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", headers=login_headers(client, demo_users["admin"].email), json={})
+    approved = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", headers=login_headers(client, lead_assessor.email), json={})
     assert approved.status_code == 200
     row = db_session.execute(select(__import__("app.models", fromlist=["Evidence"]).Evidence).where(__import__("app.models", fromlist=["Evidence"]).Evidence.id == evidence_id)).scalar_one()
     assert row.status == "SANITISATION_APPROVED"
-    assert row.sanitisation_decided_by == demo_users["admin"].id
+    assert row.sanitisation_decided_by == lead_assessor.id
     assert row.sanitisation_decided_at is not None
 
 
-def test_manual_check_confirmation_and_reject_comment(client, db_session, demo_users, monkeypatch) -> None:
+def test_manual_check_confirmation_and_reject_comment(client, db_session, demo_users, lead_assessor, monkeypatch) -> None:
     from app.services import evidence as evidence_service
     monkeypatch.setattr(evidence_service, "_ocr_image", lambda image: ("safe", [{"text": "safe", "x": 1, "y": 1, "width": 10, "height": 10}], 42.0))
-    engagement_id = _create_engagement(client, demo_users)
-    upload = client.post(f"/api/engagements/{engagement_id}/evidence", headers=login_headers(client, demo_users["admin"].email), files={"file": ("screenshot.png", (Path(__file__).parents[2] / "test-data" / "screenshot.png").read_bytes(), "image/png")})
+    engagement_id = _create_engagement(client, lead_assessor)
+    _add_assessor_member(db_session, engagement_id, demo_users)
+    upload = client.post(f"/api/engagements/{engagement_id}/evidence", headers=login_headers(client, demo_users["assessor"].email), files={"file": ("screenshot.png", (Path(__file__).parents[2] / "test-data" / "screenshot.png").read_bytes(), "image/png")})
     evidence_id = upload.json()["id"]
     base = f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation"
-    assert client.post(base + "/approve", headers=login_headers(client, demo_users["admin"].email), json={}).status_code == 400
-    assert client.post(base + "/reject", headers=login_headers(client, demo_users["admin"].email), json={}).status_code == 422
-    rejected = client.post(base + "/reject", headers=login_headers(client, demo_users["admin"].email), json={"comment": "Manual review required"})
+    assert client.post(base + "/approve", headers=login_headers(client, lead_assessor.email), json={}).status_code == 400
+    assert client.post(base + "/reject", headers=login_headers(client, lead_assessor.email), json={}).status_code == 422
+    rejected = client.post(base + "/reject", headers=login_headers(client, lead_assessor.email), json={"comment": "Manual review required"})
     assert rejected.status_code == 200
     assert rejected.json()["status"] == "SANITISATION_REJECTED"

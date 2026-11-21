@@ -68,6 +68,19 @@ def demo_users(db_session: Session) -> dict[str, User]:
     return users
 
 
+@pytest.fixture
+def lead_assessor(db_session: Session) -> User:
+    user = User(
+        email="lead.assessor@example.test",
+        full_name="Lead Assessor",
+        password_hash=hash_password(TEST_PASSWORD),
+        role="lead_assessor",
+    )
+    db_session.add(user)
+    db_session.commit()
+    return user
+
+
 def login_headers(client: TestClient, email: str, password: str = TEST_PASSWORD) -> dict[str, str]:
     response = client.post(
         "/api/auth/login",

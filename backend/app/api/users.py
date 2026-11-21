@@ -1,11 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user, require_system_role
 from app.models import User
-from app.schemas import UserCreate, UserOut
+from app.schemas import UserCreate, UserOut, UserPatch
 from app.security import hash_password
 from app.services.audit import log
 
@@ -44,6 +44,96 @@ def create_user(
     db.add(user)
     db.flush()
     log(db, admin, "create", "user", str(user.id), email=user.email, role=user.role)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@router.get("/{user_id}", response_model=UserOut)
+def get_user(
+    user_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_system_role("admin")),
+) -> User:
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return user
+
+
+@router.patch("/{user_id}", response_model=UserOut)
+def patch_user(
+    user_id: int,
+    payload: UserPatch,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_system_role("admin")),
+) -> User:
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        return user
+    if changes.get("is_active") is False and user.id == admin.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An administrator cannot deactivate themself",
+        )
+    if (
+        changes.get("is_active") is False
+        and user.role == "admin"
+        and user.is_active
+        and db.scalar(
+            select(func.count())
+            .select_from(User)
+            .where(User.role == "admin", User.is_active.is_(True))
+        )
+        <= 1
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot deactivate the last active administrator",
+        )
+    if (
+        changes.get("role") is not None
+        and changes["role"] != user.role
+        and user.role == "admin"
+        and user.is_active
+        and db.scalar(
+            select(func.count())
+            .select_from(User)
+            .where(User.role == "admin", User.is_active.is_(True))
+        )
+        <= 1
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot demote the last active administrator",
+        )
+
+    previous_active = user.is_active
+    previous_role = user.role
+    for field, value in changes.items():
+        setattr(user, field, value)
+    if user.role != previous_role:
+        log(
+            db,
+            admin,
+            "role_change",
+            "user",
+            str(user.id),
+            previous_role=previous_role,
+            role=user.role,
+        )
+    if user.is_active != previous_active:
+        log(
+            db,
+            admin,
+            "reactivate" if user.is_active else "deactivate",
+            "user",
+            str(user.id),
+        )
     db.commit()
     db.refresh(user)
     return user

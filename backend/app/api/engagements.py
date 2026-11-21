@@ -1,12 +1,13 @@
 from datetime import UTC, datetime
+from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 from app.database import get_db
-from app.deps import get_current_user, get_membership, require_lead, require_system_role
+from app.deps import get_current_user, get_membership, require_lead
 from app.models import Criterion, Engagement, EngagementMember, Evidence, EvidencePage, User
-from app.schemas import EngagementCreate, EngagementOut, EngagementPatch, EvidenceOut, MemberAdd, MemberOut, SanitisationApprovalRequest, SanitisationOut, SanitisationRejectRequest, SanitiseTextRequest, SanitiseTextResponse
+from app.schemas import EngagementCreate, EngagementOut, EngagementPatch, EvidenceOut, MemberAdd, MemberOut, MemberRolePatch, SanitisationApprovalRequest, SanitisationOut, SanitisationRejectRequest, SanitiseTextRequest, SanitiseTextResponse
 from app.services.audit import log
 from app.services.evidence import redacted_image_file, save_upload
 from app.services.masking import DETECTOR_VERSION, sanitize_pan_candidates
@@ -37,16 +38,20 @@ def _get_evidence(db: Session, engagement_id: int, evidence_id: int, user: User)
     return item
 
 @router.post("", response_model=EngagementOut, status_code=201)
-def create_engagement(payload: EngagementCreate, db: Session = Depends(get_db), user: User = Depends(require_system_role("admin", "lead_assessor"))) -> EngagementOut:
-    item = Engagement(**payload.model_dump(), ai_consent_date=datetime.now(UTC) if payload.ai_consent else None, created_by=user.id)
-    db.add(item); db.flush(); member = EngagementMember(engagement_id=item.id, user_id=user.id, role="lead"); db.add(member); db.flush()
-    log(db, user, "create", "engagement", str(item.id), engagement_id=item.id); db.commit(); db.refresh(item)
-    return _engagement_out(item, "lead")
+def create_engagement(payload: EngagementCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> EngagementOut:
+    lead_user = db.get(User, payload.lead_user_id)
+    if lead_user is None or not lead_user.is_active or lead_user.role != "lead_assessor":
+        raise HTTPException(status_code=422, detail="lead_user_id must identify an active lead assessor")
+    values = payload.model_dump(exclude={"lead_user_id"})
+    item = Engagement(**values, ai_consent_date=datetime.now(UTC) if payload.ai_consent else None, created_by=user.id)
+    db.add(item); db.flush()
+    db.add(EngagementMember(engagement_id=item.id, user_id=lead_user.id, role="lead")); db.flush()
+    log(db, user, "create", "engagement", str(item.id), engagement_id=item.id, lead_user_id=lead_user.id); db.commit(); db.refresh(item)
+    return _engagement_out(item, "lead" if user.id == lead_user.id else None)
 
 @router.get("", response_model=list[EngagementOut])
 def list_engagements(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[EngagementOut]:
-    if user.role == "admin": rows = [(item, None) for item in db.scalars(select(Engagement).order_by(Engagement.id)).all()]
-    else: rows = list(db.execute(select(Engagement, EngagementMember.role).join(EngagementMember).where(EngagementMember.user_id == user.id).order_by(Engagement.id)).all())
+    rows = list(db.execute(select(Engagement, EngagementMember.role).join(EngagementMember).where(EngagementMember.user_id == user.id).order_by(Engagement.id)).all())
     return [_engagement_out(item, role) for item, role in rows]
 
 @router.get("/{engagement_id}", response_model=EngagementOut)
@@ -70,6 +75,7 @@ def add_member(engagement_id: int, payload: MemberAdd, db: Session = Depends(get
     if db.get(Engagement, engagement_id) is None: raise HTTPException(status_code=404, detail="Engagement not found")
     require_lead(db, engagement_id, user)
     if db.get(User, payload.user_id) is None: raise HTTPException(status_code=404, detail="User not found")
+    if db.get(User, payload.user_id).role == "admin": raise HTTPException(status_code=422, detail="Administrators cannot be engagement members")
     if db.scalar(select(EngagementMember).where(EngagementMember.engagement_id == engagement_id, EngagementMember.user_id == payload.user_id)): raise HTTPException(status_code=409, detail="User is already a member")
     member = EngagementMember(engagement_id=engagement_id, user_id=payload.user_id, role=payload.role); db.add(member); db.flush(); log(db, user, "member_add", "engagement_member", str(member.id), engagement_id=engagement_id, user_id=payload.user_id, role=payload.role); db.commit(); db.refresh(member); return member
 
@@ -80,6 +86,20 @@ def remove_member(engagement_id: int, user_id: int, db: Session = Depends(get_db
     if member is None: raise HTTPException(status_code=404, detail="Member not found")
     if member.role == "lead" and db.scalar(select(func.count()).select_from(EngagementMember).where(EngagementMember.engagement_id == engagement_id, EngagementMember.role == "lead")) <= 1: raise HTTPException(status_code=409, detail="Cannot remove the last lead")
     db.delete(member); log(db, user, "member_remove", "engagement_member", str(member.id), engagement_id=engagement_id, user_id=user_id, role=member.role); db.commit()
+
+@router.patch("/{engagement_id}/members/{user_id}", response_model=MemberOut)
+def change_member_role(engagement_id: int, user_id: int, payload: MemberRolePatch, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> EngagementMember:
+    if db.get(Engagement, engagement_id) is None: raise HTTPException(status_code=404, detail="Engagement not found")
+    require_lead(db, engagement_id, user)
+    member = db.scalar(select(EngagementMember).where(EngagementMember.engagement_id == engagement_id, EngagementMember.user_id == user_id))
+    if member is None: raise HTTPException(status_code=404, detail="Member not found")
+    if member.role == "lead" and payload.engagement_role != "lead" and db.scalar(select(func.count()).select_from(EngagementMember).where(EngagementMember.engagement_id == engagement_id, EngagementMember.role == "lead")) <= 1:
+        raise HTTPException(status_code=409, detail="Cannot demote the last lead")
+    previous_role = member.role
+    member.role = payload.engagement_role
+    if previous_role != member.role:
+        log(db, user, "member_role_change", "engagement_member", str(member.id), engagement_id=engagement_id, user_id=user_id, previous_role=previous_role, role=member.role)
+    db.commit(); db.refresh(member); return member
 
 @router.post("/{engagement_id}/evidence", response_model=EvidenceOut, status_code=201)
 def upload_evidence(engagement_id: int, file: UploadFile = File(...), criterion_id: int | None = Form(default=None), db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> Evidence:
@@ -106,6 +126,8 @@ def sanitisation(engagement_id: int, evidence_id: int, db: Session = Depends(get
 @router.post("/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", response_model=SanitisationOut)
 def approve_sanitisation(engagement_id: int, evidence_id: int, payload: SanitisationApprovalRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, object]:
     item = _get_evidence(db, engagement_id, evidence_id, user)
+    require_lead(db, engagement_id, user)
+    if item.collected_by == user.id: raise HTTPException(status_code=403, detail="Evidence uploader cannot decide sanitisation")
     if item.manual_check_required and not payload.manual_check_confirmed: raise HTTPException(status_code=400, detail="manual_check_confirmed is required")
     if item.status != "SANITISATION_PENDING": raise HTTPException(status_code=409, detail="Evidence is not pending sanitisation")
     item.status = "SANITISATION_APPROVED"; item.sanitisation_decided_by = user.id; item.sanitisation_decided_at = datetime.now(UTC); item.sanitisation_comment = None; result = _sanitisation_result(item, engagement_id); log(db, user, "sanitisation_approve", "evidence", str(item.id), engagement_id=engagement_id, detection_counts=result["detection_counts"], manual_check_confirmed=payload.manual_check_confirmed); db.commit(); return result
@@ -113,6 +135,8 @@ def approve_sanitisation(engagement_id: int, evidence_id: int, payload: Sanitisa
 @router.post("/{engagement_id}/evidence/{evidence_id}/sanitisation/reject", response_model=SanitisationOut)
 def reject_sanitisation(engagement_id: int, evidence_id: int, payload: SanitisationRejectRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, object]:
     item = _get_evidence(db, engagement_id, evidence_id, user)
+    require_lead(db, engagement_id, user)
+    if item.collected_by == user.id: raise HTTPException(status_code=403, detail="Evidence uploader cannot decide sanitisation")
     if item.status != "SANITISATION_PENDING": raise HTTPException(status_code=409, detail="Evidence is not pending sanitisation")
     item.status = "SANITISATION_REJECTED"; item.sanitisation_decided_by = user.id; item.sanitisation_decided_at = datetime.now(UTC); item.sanitisation_comment = payload.comment; result = _sanitisation_result(item, engagement_id); log(db, user, "sanitisation_reject", "evidence", str(item.id), engagement_id=engagement_id, detection_counts=result["detection_counts"], comment=payload.comment); db.commit(); return result
 
@@ -122,6 +146,31 @@ def redacted_image(engagement_id: int, evidence_id: int, db: Session = Depends(g
     redacted_image = redacted_image_file(item)
     if redacted_image is None: raise HTTPException(status_code=404, detail="Redacted image not available")
     return FileResponse(redacted_image, media_type="image/png", filename="redacted.png")
+
+@router.get("/{engagement_id}/evidence/{evidence_id}/original")
+def original_evidence(engagement_id: int, evidence_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> FileResponse:
+    require_lead(db, engagement_id, user)
+    item = db.scalar(select(Evidence).where(Evidence.id == evidence_id, Evidence.engagement_id == engagement_id))
+    if item is None: raise HTTPException(status_code=404, detail="Evidence not found")
+    if not item.storage_path: raise HTTPException(status_code=404, detail="Original evidence not available")
+    original = Path(item.storage_path)
+    if not original.is_file(): raise HTTPException(status_code=404, detail="Original evidence not available")
+    log(db, user, "original_viewed", "evidence", str(item.id), engagement_id=engagement_id)
+    db.commit()
+    return FileResponse(original, media_type=item.content_type or "application/octet-stream", filename=item.title)
+
+@router.delete("/{engagement_id}/evidence/{evidence_id}/original", status_code=204)
+def delete_original_evidence(engagement_id: int, evidence_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> None:
+    require_lead(db, engagement_id, user)
+    item = db.scalar(select(Evidence).where(Evidence.id == evidence_id, Evidence.engagement_id == engagement_id))
+    if item is None: raise HTTPException(status_code=404, detail="Evidence not found")
+    if item.status != "SANITISATION_APPROVED": raise HTTPException(status_code=409, detail="Original evidence can only be deleted after sanitisation approval")
+    if item.storage_path:
+        original = Path(item.storage_path)
+        if original.exists(): original.unlink()
+        item.storage_path = None
+    log(db, user, "original_deleted", "evidence", str(item.id), engagement_id=engagement_id, sha256=item.sha256)
+    db.commit()
 
 @router.post("/{engagement_id}/sanitise", response_model=SanitiseTextResponse)
 def sanitise_text(engagement_id: int, payload: SanitiseTextRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, object]:

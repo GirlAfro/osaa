@@ -21,17 +21,18 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: int) -> str:
-    now = datetime.now(UTC)
+def create_access_token(user_id: int, token_version: int = 0, now: datetime | None = None) -> str:
+    now = now or datetime.now(UTC)
     payload = {
         "sub": str(user_id),
         "iat": now,
-        "exp": now + timedelta(minutes=settings.access_token_minutes),
+        "exp": now + timedelta(minutes=min(settings.access_token_minutes, 15)),
+        "ver": token_version,
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def decode_access_token(token: str) -> int | None:
+def decode_access_token_details(token: str) -> tuple[int, int] | None:
     try:
         payload = jwt.decode(
             token,
@@ -40,6 +41,12 @@ def decode_access_token(token: str) -> int | None:
             options={"require": ["exp", "sub"]},
         )
         user_id = int(payload["sub"])
-        return user_id if user_id > 0 else None
+        token_version = int(payload.get("ver", 0))
+        return (user_id, token_version) if user_id > 0 and token_version >= 0 else None
     except (InvalidTokenError, KeyError, TypeError, ValueError):
         return None
+
+
+def decode_access_token(token: str) -> int | None:
+    details = decode_access_token_details(token)
+    return details[0] if details is not None else None

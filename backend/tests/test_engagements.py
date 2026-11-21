@@ -7,8 +7,9 @@ from app.security import hash_password
 from conftest import TEST_PASSWORD, login_headers
 
 
-def engagement_payload() -> dict[str, object]:
+def engagement_payload(lead_user_id: int) -> dict[str, object]:
     return {
+        "lead_user_id": lead_user_id,
         "client_name": "Synthetic engagement",
         "location": "London",
         "purpose": "PCI DSS assessment",
@@ -31,29 +32,30 @@ def add_user(db_session, email: str, role: str) -> User:
     return user
 
 
-def test_lead_assessor_can_create_and_becomes_engagement_lead(client, db_session, demo_users) -> None:
-    lead = add_user(db_session, "lead@example.test", "lead_assessor")
+def test_lead_assessor_can_create_and_becomes_engagement_lead(client, db_session, demo_users, lead_assessor) -> None:
     response = client.post(
         "/api/engagements",
-        headers=login_headers(client, lead.email),
-        json=engagement_payload(),
+        headers=login_headers(client, lead_assessor.email),
+        json=engagement_payload(lead_assessor.id),
     )
 
     assert response.status_code == 201
     assert response.json()["my_role"] == "lead"
     membership = db_session.scalar(
-        select(EngagementMember).where(EngagementMember.user_id == lead.id)
+        select(EngagementMember).where(EngagementMember.user_id == lead_assessor.id)
     )
     assert membership is not None
     assert membership.role == "lead"
-    assert db_session.scalar(select(AuditLog).where(AuditLog.action == "create")) is not None
+    audit = db_session.scalar(select(AuditLog).where(AuditLog.action == "create"))
+    assert audit is not None
+    assert audit.details["lead_user_id"] == lead_assessor.id
 
 
-def test_list_is_member_scoped_and_outsider_gets_404(client, db_session, demo_users) -> None:
+def test_list_is_member_scoped_and_outsider_gets_404(client, db_session, demo_users, lead_assessor) -> None:
     create_response = client.post(
         "/api/engagements",
-        headers=login_headers(client, demo_users["admin"].email),
-        json=engagement_payload(),
+        headers=login_headers(client, demo_users["assessor"].email),
+        json=engagement_payload(lead_assessor.id),
     )
     engagement_id = create_response.json()["id"]
     outsider = add_user(db_session, "outsider@example.test", "assessor")
@@ -69,15 +71,15 @@ def test_list_is_member_scoped_and_outsider_gets_404(client, db_session, demo_us
     assert detail_response.status_code == 404
 
 
-def test_assessor_cannot_patch_engagement(client, demo_users) -> None:
+def test_assessor_cannot_patch_engagement(client, db_session, demo_users, lead_assessor) -> None:
     create_response = client.post(
         "/api/engagements",
-        headers=login_headers(client, demo_users["admin"].email),
-        json=engagement_payload(),
+        headers=login_headers(client, lead_assessor.email),
+        json=engagement_payload(lead_assessor.id),
     )
     member_response = client.post(
         f"/api/engagements/{create_response.json()['id']}/members",
-        headers=login_headers(client, demo_users["admin"].email),
+        headers=login_headers(client, lead_assessor.email),
         json={"user_id": demo_users["assessor"].id, "role": "assessor"},
     )
     response = client.patch(
@@ -90,16 +92,16 @@ def test_assessor_cannot_patch_engagement(client, demo_users) -> None:
     assert response.status_code == 403
 
 
-def test_lead_can_update_engagement_and_audit_change(client, db_session, demo_users) -> None:
+def test_lead_can_update_engagement_and_audit_change(client, db_session, demo_users, lead_assessor) -> None:
     create_response = client.post(
         "/api/engagements",
-        headers=login_headers(client, demo_users["admin"].email),
-        json=engagement_payload(),
+        headers=login_headers(client, lead_assessor.email),
+        json=engagement_payload(lead_assessor.id),
     )
     engagement_id = create_response.json()["id"]
     response = client.patch(
         f"/api/engagements/{engagement_id}",
-        headers=login_headers(client, demo_users["admin"].email),
+        headers=login_headers(client, lead_assessor.email),
         json={"scope": "Updated scope", "status": "active", "ai_consent": True},
     )
 
@@ -109,21 +111,21 @@ def test_lead_can_update_engagement_and_audit_change(client, db_session, demo_us
     assert db_session.scalar(select(AuditLog).where(AuditLog.action == "update")) is not None
 
 
-def test_lead_can_add_and_remove_member(client, db_session, demo_users) -> None:
+def test_lead_can_add_and_remove_member(client, db_session, demo_users, lead_assessor) -> None:
     create_response = client.post(
         "/api/engagements",
-        headers=login_headers(client, demo_users["admin"].email),
-        json=engagement_payload(),
+        headers=login_headers(client, lead_assessor.email),
+        json=engagement_payload(lead_assessor.id),
     )
     engagement_id = create_response.json()["id"]
     add_response = client.post(
         f"/api/engagements/{engagement_id}/members",
-        headers=login_headers(client, demo_users["admin"].email),
+        headers=login_headers(client, lead_assessor.email),
         json={"user_id": demo_users["assessor"].id, "role": "assessor"},
     )
     remove_response = client.delete(
         f"/api/engagements/{engagement_id}/members/{demo_users['assessor'].id}",
-        headers=login_headers(client, demo_users["admin"].email),
+        headers=login_headers(client, lead_assessor.email),
     )
 
     assert add_response.status_code == 201
@@ -133,16 +135,69 @@ def test_lead_can_add_and_remove_member(client, db_session, demo_users) -> None:
     assert db_session.scalar(select(AuditLog).where(AuditLog.action == "member_remove")) is not None
 
 
-def test_last_lead_cannot_be_removed(client, demo_users) -> None:
+def test_last_lead_cannot_be_removed(client, demo_users, lead_assessor) -> None:
     create_response = client.post(
         "/api/engagements",
-        headers=login_headers(client, demo_users["admin"].email),
-        json=engagement_payload(),
+        headers=login_headers(client, lead_assessor.email),
+        json=engagement_payload(lead_assessor.id),
     )
     engagement_id = create_response.json()["id"]
     response = client.delete(
-        f"/api/engagements/{engagement_id}/members/{demo_users['admin'].id}",
-        headers=login_headers(client, demo_users["admin"].email),
+        f"/api/engagements/{engagement_id}/members/{lead_assessor.id}",
+        headers=login_headers(client, lead_assessor.email),
     )
 
     assert response.status_code == 409
+
+
+def test_assessor_can_create_for_lead_without_becoming_member(client, db_session, demo_users, lead_assessor) -> None:
+    response = client.post(
+        "/api/engagements",
+        headers=login_headers(client, demo_users["assessor"].email),
+        json=engagement_payload(lead_assessor.id),
+    )
+    engagement_id = response.json()["id"]
+
+    assert response.status_code == 201
+    assert response.json()["my_role"] is None
+    assert db_session.scalar(select(EngagementMember).where(EngagementMember.engagement_id == engagement_id, EngagementMember.user_id == lead_assessor.id)).role == "lead"
+    assert client.get(f"/api/engagements/{engagement_id}", headers=login_headers(client, demo_users["assessor"].email)).status_code == 404
+    assert client.get("/api/engagements", headers=login_headers(client, demo_users["assessor"].email)).json() == []
+
+
+def test_invalid_or_missing_lead_user_is_rejected(client, db_session, demo_users, lead_assessor) -> None:
+    inactive = add_user(db_session, "inactive.lead@example.test", "lead_assessor")
+    inactive.is_active = False
+    db_session.commit()
+    headers = login_headers(client, demo_users["assessor"].email)
+
+    for lead_user_id in (demo_users["assessor"].id, inactive.id):
+        response = client.post("/api/engagements", headers=headers, json=engagement_payload(lead_user_id))
+        assert response.status_code == 422
+    missing = client.post("/api/engagements", headers=headers, json={"client_name": "Missing lead"})
+    assert missing.status_code == 422
+
+
+def test_admin_is_not_an_engagement_member(client, db_session, demo_users, lead_assessor) -> None:
+    created = client.post(
+        "/api/engagements",
+        headers=login_headers(client, lead_assessor.email),
+        json=engagement_payload(lead_assessor.id),
+    )
+    engagement_id = created.json()["id"]
+    add_admin = client.post(
+        f"/api/engagements/{engagement_id}/members",
+        headers=login_headers(client, lead_assessor.email),
+        json={"user_id": demo_users["admin"].id, "role": "assessor"},
+    )
+    admin_role_change = client.patch(
+        f"/api/engagements/{engagement_id}/members/{lead_assessor.id}",
+        headers=login_headers(client, demo_users["admin"].email),
+        json={"engagement_role": "assessor"},
+    )
+
+    assert add_admin.status_code == 422
+    assert admin_role_change.status_code == 404
+    lead_membership = db_session.scalar(select(EngagementMember).where(EngagementMember.engagement_id == engagement_id, EngagementMember.user_id == lead_assessor.id))
+    assert lead_membership.role == "lead"
+    assert client.get(f"/api/engagements/{engagement_id}/evidence/1", headers=login_headers(client, demo_users["admin"].email)).status_code == 404

@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -7,7 +8,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./osaa_dev.db"
     jwt_secret: str = ""
     jwt_algorithm: str = "HS256"
-    access_token_minutes: int = 120
+    access_token_minutes: int = Field(default=15, ge=1)
     upload_dir: str = "./data/uploads"
     max_upload_mb: int = 10
     max_pdf_ocr_pages: int = 20

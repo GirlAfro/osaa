@@ -59,6 +59,11 @@ class UserCreate(RequestModel):
         return value
 
 
+class UserPatch(RequestModel):
+    role: SystemRole | None = None
+    is_active: bool | None = None
+
+
 class UserOut(ResponseModel):
     id: int
     email: EmailAddress
@@ -74,6 +79,7 @@ class Token(ResponseModel):
 
 
 class EngagementCreate(RequestModel):
+    lead_user_id: int
     client_name: str = Field(min_length=1, max_length=255)
     location: str = Field(min_length=1, max_length=255)
     purpose: str
@@ -129,6 +135,10 @@ class CriterionOut(ResponseModel):
 class MemberAdd(RequestModel):
     user_id: int
     role: EngagementRole
+
+
+class MemberRolePatch(RequestModel):
+    engagement_role: EngagementRole
 
 
 class MemberOut(ResponseModel):
