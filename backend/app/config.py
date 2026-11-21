@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     max_image_pixels: int = 4000
     ocr_confidence_threshold: float = 60.0
     cors_origins: str = "http://localhost:5173"
+    ai_provider: str = "mock"
+    ai_base_url: str = ""
+    ai_model: str = ""
+    ai_api_key: str = ""
+    ai_timeout_seconds: int = Field(default=120, ge=1)
 
 
 settings = Settings()

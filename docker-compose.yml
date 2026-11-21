@@ -21,6 +21,11 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       OSAA_DEMO_PASSWORD: ${OSAA_DEMO_PASSWORD:?Set OSAA_DEMO_PASSWORD in ignored .env}
       APP_ENV: ${APP_ENV:-development}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-120}
     depends_on:
       db:
         condition: service_healthy

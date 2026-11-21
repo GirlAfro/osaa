@@ -83,3 +83,16 @@ def test_consent_access_and_withdrawal_make_active_consent_fail(client, db_sessi
         require_ai_consent(db_session, engagement_id)
     assert error.value.status_code == 409
     assert error.value.detail == "AI consent not recorded"
+
+
+def test_consent_rejects_whitespace_identity_fields(client, lead_assessor):
+    engagement_id = create_engagement(client, lead_assessor)
+    headers = login_headers(client, lead_assessor.email)
+
+    response = client.post(
+        f"/api/engagements/{engagement_id}/ai-consent",
+        headers=headers,
+        json={**consent_payload(), "given_by_name": "  ", "given_by_role": "  "},
+    )
+
+    assert response.status_code == 422

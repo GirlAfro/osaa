@@ -153,6 +153,11 @@ class AIConsentCreate(RequestModel):
     scope_of_ai_use: str = Field(min_length=1)
     withdrawn: bool = False
 
+    @field_validator("given_by_name", "given_by_role", mode="before")
+    @classmethod
+    def strip_consent_identity(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
 
 class AIConsentOut(ResponseModel):
     id: int
@@ -164,6 +169,55 @@ class AIConsentOut(ResponseModel):
     withdrawn: bool
     recorded_by: int
     recorded_at: datetime
+
+
+class AIAnalysisCreate(RequestModel):
+    criterion_id: int
+    evidence_ids: list[int] = Field(min_length=1)
+
+
+class AIAnalysisOut(ResponseModel):
+    id: int
+    engagement_id: int
+    criterion_id: int
+    evidence_ids: list[int]
+    input_hashes: dict[str, str]
+    provider: str
+    model: str
+    prompt_version: str
+    requested_by: int
+    requested_at: datetime
+    completed_at: datetime | None
+    status: str
+    failure_reason: str | None
+    output_json: dict | None
+    grounded_ratio: float | None
+    pan_masked_count: int
+    label: str = "AI-generated suggestion - requires assessor review"
+
+
+class AIAnalysisExcerpt(RequestModel):
+    evidence_id: int
+    quote: str
+    grounded: bool | None = None
+
+
+class AIAnalysisObservation(RequestModel):
+    text: str
+    excerpts: list[AIAnalysisExcerpt] = Field(default_factory=list)
+
+
+class AIAnalysisResult(RequestModel):
+    observations: list[AIAnalysisObservation]
+    gaps: list[str]
+    indicative_assessment: Literal[
+        "In Place",
+        "Not in Place",
+        "Not Applicable",
+        "Not Tested",
+        "Insufficient evidence",
+    ]
+    rationale: str
 
 
 class MemberOut(ResponseModel):
