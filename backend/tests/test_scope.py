@@ -58,6 +58,55 @@ def test_lead_can_replace_and_read_scope_and_audit_event_exists(client, db_sessi
     assert db_session.scalar(select(AuditLog).where(AuditLog.action == "scope_updated")) is not None
 
 
+def test_criteria_list_returns_requirement_text(client, db_session, demo_users):
+    criterion = Criterion(
+        requirement_id="6.3",
+        title="Test criterion",
+        requirement_text="Requirement text for testing",
+        assessment_question="Testing procedure",
+    )
+    db_session.add(criterion)
+    db_session.commit()
+
+    response = client.get(
+        "/api/criteria",
+        headers=login_headers(client, demo_users["admin"].email),
+    )
+
+    assert response.status_code == 200
+    assert response.json()[0]["requirement_text"] == "Requirement text for testing"
+
+
+def test_scope_replacement_handles_overlapping_existing_criteria(client, db_session, lead_assessor):
+    engagement_id = create_engagement(client, lead_assessor)
+    first, second, third = add_criteria(db_session, 3)
+    headers = login_headers(client, lead_assessor.email)
+
+    initial = client.put(
+        f"/api/engagements/{engagement_id}/scope",
+        headers=headers,
+        json={"criterion_ids": [first.id, second.id]},
+    )
+    expanded = client.put(
+        f"/api/engagements/{engagement_id}/scope",
+        headers=headers,
+        json={"criterion_ids": [first.id, second.id, third.id]},
+    )
+    expanded_scope = client.get(f"/api/engagements/{engagement_id}/scope", headers=headers)
+    reduced = client.put(
+        f"/api/engagements/{engagement_id}/scope",
+        headers=headers,
+        json={"criterion_ids": [third.id]},
+    )
+    reduced_scope = client.get(f"/api/engagements/{engagement_id}/scope", headers=headers)
+
+    assert initial.status_code == 200
+    assert expanded.status_code == 200
+    assert [item["id"] for item in expanded_scope.json()] == [first.id, second.id, third.id]
+    assert reduced.status_code == 200
+    assert [item["id"] for item in reduced_scope.json()] == [third.id]
+
+
 def test_scope_access_and_unknown_criterion_rules(client, db_session, demo_users, lead_assessor):
     engagement_id = create_engagement(client, lead_assessor)
     criterion = add_criteria(db_session, 1)[0]

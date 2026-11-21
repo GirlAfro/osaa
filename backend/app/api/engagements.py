@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, selectinload
 from app.database import get_db
 from app.deps import get_current_user, get_membership, require_in_scope, require_lead
@@ -117,9 +117,8 @@ def replace_scope(engagement_id: int, payload: EngagementScopeUpdate, db: Sessio
     criteria = {criterion.id: criterion for criterion in db.scalars(select(Criterion).where(Criterion.id.in_(criterion_ids))).all()} if criterion_ids else {}
     if len(criteria) != len(criterion_ids):
         raise HTTPException(status_code=422, detail="Unknown criterion id")
-    existing = list(db.scalars(select(EngagementScope).where(EngagementScope.engagement_id == engagement_id)).all())
-    for row in existing:
-        db.delete(row)
+    db.execute(delete(EngagementScope).where(EngagementScope.engagement_id == engagement_id))
+    db.flush()
     for criterion_id in criterion_ids:
         db.add(EngagementScope(engagement_id=engagement_id, criterion_id=criterion_id, added_by=user.id))
     log(db, user, "scope_updated", "engagement_scope", str(engagement_id), engagement_id=engagement_id, criterion_ids=criterion_ids)
