@@ -129,6 +129,7 @@ class CriterionOut(ResponseModel):
     standard_version: str
     requirement_id: str
     title: str
+    requirement_text: str | None
     assessment_question: str
 
 

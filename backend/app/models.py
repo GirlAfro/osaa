@@ -79,6 +79,7 @@ class Criterion(Base):
     standard_version: Mapped[str] = mapped_column(String(20), default="4.0.1")
     requirement_id: Mapped[str] = mapped_column(String(100))
     title: Mapped[str] = mapped_column(String(255))
+    requirement_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     assessment_question: Mapped[str] = mapped_column(Text, default="")
 
     evidence: Mapped[list["Evidence"]] = relationship(back_populates="criterion")
