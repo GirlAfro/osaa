@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from io import BytesIO
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -198,8 +199,6 @@ def _extract_pages(evidence: Evidence, path: Path, detected_type: str, db: Sessi
         return
 
     reader = PdfReader(str(path))
-    if len(reader.pages) > settings.max_pdf_ocr_pages:
-        _raise_too_large(f"PDFs must not contain more than {settings.max_pdf_ocr_pages} pages")
     ocr_confidences: list[float] = []
     for page_number, page in enumerate(reader.pages, start=1):
         text = (page.extract_text() or "").strip()
@@ -236,29 +235,28 @@ def save_upload(
     criterion_id: int | None,
     db: Session,
 ) -> Evidence:
-    maximum = settings.max_upload_mb * 1024 * 1024
-    root = upload_root()
-    temporary = root / f".{uuid.uuid4().hex}.part"
+    maximum = int(settings.max_upload_mb * 1024 * 1024)
+    content = BytesIO()
     digest = hashlib.sha256()
     size = 0
     prefix = b""
     final_path: Path | None = None
     try:
-        with temporary.open("wb") as output:
-            while chunk := upload.file.read(1024 * 1024):
-                size += len(chunk)
-                if size > maximum:
-                    _raise_too_large("File exceeds the configured size limit")
-                if len(prefix) < 16:
-                    prefix += chunk[: 16 - len(prefix)]
-                digest.update(chunk)
-                output.write(chunk)
+        while chunk := upload.file.read(1024 * 1024):
+            size += len(chunk)
+            if size > maximum:
+                _raise_too_large(f"File exceeds the {settings.max_upload_mb} MB limit")
+            if len(prefix) < 16:
+                prefix += chunk[: 16 - len(prefix)]
+            digest.update(chunk)
+            content.write(chunk)
         detected = detect_type(content_type, prefix)
         if detected is None:
             raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="File type or signature is not supported")
         detected_type, suffix = detected
+        root = upload_root()
         final_path = root / f"{uuid.uuid4().hex}{suffix}"
-        temporary.replace(final_path)
+        final_path.write_bytes(content.getvalue())
         evidence = Evidence(
             engagement_id=engagement_id,
             criterion_id=criterion_id,
@@ -284,8 +282,6 @@ def save_upload(
             evidence.failure_reason = "OCR processing failed"
         return evidence
     except Exception:
-        if temporary.exists():
-            temporary.unlink()
         if final_path is not None and final_path.exists():
             final_path.unlink()
         raise

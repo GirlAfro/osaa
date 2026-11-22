@@ -206,28 +206,6 @@ def test_png_is_ocrd_with_pan_and_bounding_boxes(client, demo_users, lead_assess
     assert {"text", "x", "y", "width", "height"} <= body["pages"][0]["boxes"][0].keys()
 
 
-def test_pdf_page_limit_is_enforced(client, demo_users, lead_assessor) -> None:
-    reader = PdfReader(str(TEST_DATA / "blank-scan.pdf"))
-    writer = PdfWriter()
-    for _ in range(21):
-        writer.add_page(reader.pages[0])
-    output = __import__("io").BytesIO()
-    writer.write(output)
-
-    engagement_id = create_engagement(client, lead_assessor)
-    response = upload(
-        client,
-        engagement_id,
-        login_headers(client, lead_assessor.email),
-        "too-many-pages.pdf",
-        "application/pdf",
-        output.getvalue(),
-    )
-
-    assert response.status_code == 413
-    assert "20 pages" in response.json()["detail"]
-
-
 def test_image_pixel_limit_is_enforced(client, demo_users, lead_assessor, monkeypatch) -> None:
     monkeypatch.setattr(settings, "max_image_pixels", 10)
     engagement_id = create_engagement(client, lead_assessor)
