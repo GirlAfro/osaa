@@ -1,0 +1,41 @@
+const API_BASE_URL = ''
+const SESSION_KEY = 'osaa.session'
+
+type ErrorDetail = string | Array<{ msg?: string } | string>
+
+export function clearSession(): void {
+  sessionStorage.removeItem(SESSION_KEY)
+}
+
+function errorMessage(detail: ErrorDetail | undefined, fallback: string): string {
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) {
+    return detail.map((item) => typeof item === 'string' ? item : item.msg ?? 'Validation error').join('; ')
+  }
+  return fallback
+}
+
+export async function apiRequest<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {
+  const headers = new Headers(init.headers)
+  const accessToken = token === undefined ? getStoredToken() : token
+  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
+  const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers })
+  if (response.ok) return response.json() as Promise<T>
+
+  const body = await response.json().catch(() => ({})) as { detail?: ErrorDetail }
+  if (response.status === 401) {
+    clearSession()
+    window.location.assign('/login?expired=1')
+  }
+  throw new Error(errorMessage(body.detail, `Request failed (${response.status})`))
+}
+
+function getStoredToken(): string | null {
+  try {
+    const session = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as { accessToken?: string } | null
+    return session?.accessToken ?? null
+  } catch {
+    clearSession()
+    return null
+  }
+}
