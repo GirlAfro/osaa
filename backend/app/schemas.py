@@ -220,6 +220,55 @@ class AIAnalysisResult(RequestModel):
     rationale: str
 
 
+FindingResult = Literal["IN_PLACE", "NOT_IN_PLACE", "NOT_APPLICABLE", "NOT_TESTED"]
+FindingStatus = Literal["DRAFT", "SUBMITTED", "APPROVED", "RETURNED"]
+FindingTextSource = Literal["MANUAL", "AI_SUGGESTION", "AI_SUGGESTION_EDITED"]
+
+
+class FindingCreate(RequestModel):
+    criterion_id: int
+    source_analysis_id: int | None = None
+
+
+class FindingPatch(RequestModel):
+    result: FindingResult | None = None
+    narrative: str | None = None
+    evidence_ids: list[int] | None = None
+
+
+class FindingOut(ResponseModel):
+    id: int
+    engagement_id: int
+    criterion_id: int
+    result: FindingResult | None
+    narrative: str
+    status: FindingStatus
+    text_source: FindingTextSource
+    source_analysis_id: int | None
+    current_version: int
+    created_by: int
+    created_at: datetime
+    updated_at: datetime
+    submitted_by: int | None
+    submitted_at: datetime | None
+    reviewed_by: int | None
+    reviewed_at: datetime | None
+    review_comment: str | None
+    evidence_ids: list[int]
+
+
+class FindingVersionOut(ResponseModel):
+    id: int
+    finding_id: int
+    version: int
+    result: FindingResult | None
+    narrative: str
+    text_source: FindingTextSource
+    evidence_ids: list[int]
+    changed_by: int
+    changed_at: datetime
+
+
 class MemberOut(ResponseModel):
     id: int
     engagement_id: int

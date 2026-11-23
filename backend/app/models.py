@@ -173,6 +173,52 @@ class AIAnalysis(Base):
     pan_masked_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
+class Finding(Base):
+    __tablename__ = "findings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    engagement_id: Mapped[int] = mapped_column(ForeignKey("engagements.id", ondelete="CASCADE"))
+    criterion_id: Mapped[int] = mapped_column(ForeignKey("criteria.id", ondelete="RESTRICT"))
+    result: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    narrative: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="DRAFT")
+    text_source: Mapped[str] = mapped_column(String(30), default="MANUAL")
+    source_analysis_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ai_analyses.id", ondelete="SET NULL"), nullable=True
+    )
+    current_version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    submitted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class FindingEvidence(Base):
+    __tablename__ = "finding_evidence"
+
+    finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id", ondelete="CASCADE"), primary_key=True)
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("evidence.id", ondelete="RESTRICT"), primary_key=True)
+
+
+class FindingVersion(Base):
+    __tablename__ = "finding_versions"
+    __table_args__ = (UniqueConstraint("finding_id", "version", name="uq_finding_versions_finding_version"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id", ondelete="CASCADE"))
+    version: Mapped[int] = mapped_column(Integer)
+    result: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    narrative: Mapped[str] = mapped_column(Text)
+    text_source: Mapped[str] = mapped_column(String(30))
+    evidence_ids: Mapped[list[int]] = mapped_column(JSON)
+    changed_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
 class Evidence(Base):
     __tablename__ = "evidence"
 
