@@ -236,6 +236,10 @@ class FindingPatch(RequestModel):
     evidence_ids: list[int] | None = None
 
 
+class FindingReviewRequest(RequestModel):
+    comment: str
+
+
 class FindingOut(ResponseModel):
     id: int
     engagement_id: int

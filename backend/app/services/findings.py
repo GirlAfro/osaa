@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from app.deps import get_membership, require_in_scope
@@ -139,6 +139,66 @@ def submit_finding(db: Session, user: User, finding: Finding) -> Finding:
     finding.submitted_at = datetime.now(UTC)
     finding.updated_at = finding.submitted_at
     log(db, user, "finding_submitted", "finding", str(finding.id), engagement_id=finding.engagement_id, finding_id=finding.id)
+    return finding
+
+
+def _review_membership(db: Session, user: User, finding: Finding):
+    membership = get_membership(db, finding.engagement_id, user)
+    if membership.role != "lead":
+        raise HTTPException(status_code=403, detail="Engagement lead role required")
+    return membership
+
+
+def _review_comment(comment: str) -> tuple[str, int]:
+    if not comment.strip():
+        raise HTTPException(status_code=422, detail="Review comment is required")
+    return _masked(comment)
+
+
+def approve_finding(db: Session, user: User, finding: Finding) -> Finding:
+    _review_membership(db, user, finding)
+    if finding.status != "SUBMITTED":
+        raise HTTPException(status_code=409, detail="Only submitted findings can be approved")
+    authored = db.scalar(
+        select(exists().where(FindingVersion.finding_id == finding.id, FindingVersion.changed_by == user.id))
+    )
+    if finding.created_by == user.id or authored:
+        raise HTTPException(status_code=403, detail="Finding author cannot approve the finding")
+    finding.status = "APPROVED"
+    finding.reviewed_by = user.id
+    finding.reviewed_at = datetime.now(UTC)
+    finding.updated_at = finding.reviewed_at
+    log(db, user, "finding_approved", "finding", str(finding.id), engagement_id=finding.engagement_id, finding_id=finding.id, comment_length=0)
+    return finding
+
+
+def return_finding(db: Session, user: User, finding: Finding, comment: str) -> Finding:
+    _review_membership(db, user, finding)
+    if finding.status != "SUBMITTED":
+        raise HTTPException(status_code=409, detail="Only submitted findings can be returned")
+    masked_comment, pan_count = _review_comment(comment)
+    finding.status = "RETURNED"
+    finding.review_comment = masked_comment
+    finding.reviewed_by = user.id
+    finding.reviewed_at = datetime.now(UTC)
+    finding.updated_at = finding.reviewed_at
+    log(db, user, "finding_returned", "finding", str(finding.id), engagement_id=finding.engagement_id, finding_id=finding.id, comment_length=len(masked_comment), pan_masked_count=pan_count)
+    return finding
+
+
+def reopen_finding(db: Session, user: User, finding: Finding, comment: str) -> Finding:
+    _review_membership(db, user, finding)
+    if finding.status != "APPROVED":
+        raise HTTPException(status_code=409, detail="Only approved findings can be reopened")
+    masked_comment, pan_count = _review_comment(comment)
+    finding.status = "DRAFT"
+    finding.review_comment = masked_comment
+    finding.reviewed_by = user.id
+    finding.reviewed_at = datetime.now(UTC)
+    finding.current_version += 1
+    finding.updated_at = finding.reviewed_at
+    _save_version(db, finding, user.id, _current_evidence_ids(db, finding.id))
+    log(db, user, "finding_reopened", "finding", str(finding.id), engagement_id=finding.engagement_id, finding_id=finding.id, comment_length=len(masked_comment), pan_masked_count=pan_count)
     return finding
 
 

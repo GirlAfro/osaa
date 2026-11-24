@@ -5,8 +5,8 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import get_current_user, get_membership
 from app.models import Finding, FindingEvidence, FindingVersion, User
-from app.schemas import FindingCreate, FindingOut, FindingPatch, FindingVersionOut
-from app.services.findings import create_finding, edit_finding, submit_finding
+from app.schemas import FindingCreate, FindingOut, FindingPatch, FindingReviewRequest, FindingVersionOut
+from app.services.findings import approve_finding, create_finding, edit_finding, reopen_finding, return_finding, submit_finding
 
 router = APIRouter(prefix="/api/engagements", tags=["findings"])
 
@@ -88,6 +88,59 @@ def submit(
     if finding is None:
         raise HTTPException(status_code=404, detail="Finding not found")
     finding = submit_finding(db, user, finding)
+    db.commit()
+    db.refresh(finding)
+    return _finding_out(db, finding)
+
+
+@router.post("/{engagement_id}/findings/{finding_id}/approve", response_model=FindingOut)
+def approve(
+    engagement_id: int,
+    finding_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> FindingOut:
+    get_membership(db, engagement_id, user)
+    finding = db.scalar(select(Finding).where(Finding.id == finding_id, Finding.engagement_id == engagement_id))
+    if finding is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    finding = approve_finding(db, user, finding)
+    db.commit()
+    db.refresh(finding)
+    return _finding_out(db, finding)
+
+
+@router.post("/{engagement_id}/findings/{finding_id}/return", response_model=FindingOut)
+def return_for_revision(
+    engagement_id: int,
+    finding_id: int,
+    payload: FindingReviewRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> FindingOut:
+    get_membership(db, engagement_id, user)
+    finding = db.scalar(select(Finding).where(Finding.id == finding_id, Finding.engagement_id == engagement_id))
+    if finding is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    finding = return_finding(db, user, finding, payload.comment)
+    db.commit()
+    db.refresh(finding)
+    return _finding_out(db, finding)
+
+
+@router.post("/{engagement_id}/findings/{finding_id}/reopen", response_model=FindingOut)
+def reopen(
+    engagement_id: int,
+    finding_id: int,
+    payload: FindingReviewRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> FindingOut:
+    get_membership(db, engagement_id, user)
+    finding = db.scalar(select(Finding).where(Finding.id == finding_id, Finding.engagement_id == engagement_id))
+    if finding is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    finding = reopen_finding(db, user, finding, payload.comment)
     db.commit()
     db.refresh(finding)
     return _finding_out(db, finding)
