@@ -20,6 +20,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, token?
   const accessToken = token === undefined ? getStoredToken() : token
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
   const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers })
+  if (response.status === 204) return undefined as T
   if (response.ok) return response.json() as Promise<T>
 
   const body = await response.json().catch(() => ({})) as { detail?: ErrorDetail }

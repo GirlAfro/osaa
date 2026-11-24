@@ -280,6 +280,11 @@ class MemberOut(ResponseModel):
     role: EngagementRole
 
 
+class MemberDetailOut(MemberOut):
+    full_name: str
+    email: EmailAddress
+
+
 class AttachmentOut(ResponseModel):
     id: int
     evidence_id: int

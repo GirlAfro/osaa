@@ -135,6 +135,45 @@ def test_lead_can_add_and_remove_member(client, db_session, demo_users, lead_ass
     assert db_session.scalar(select(AuditLog).where(AuditLog.action == "member_remove")) is not None
 
 
+def test_member_list_returns_user_details(client, demo_users, lead_assessor) -> None:
+    create_response = client.post(
+        "/api/engagements",
+        headers=login_headers(client, lead_assessor.email),
+        json=engagement_payload(lead_assessor.id),
+    )
+    engagement_id = create_response.json()["id"]
+    client.post(
+        f"/api/engagements/{engagement_id}/members",
+        headers=login_headers(client, lead_assessor.email),
+        json={"user_id": demo_users["assessor"].id, "role": "assessor"},
+    )
+
+    response = client.get(
+        f"/api/engagements/{engagement_id}/members",
+        headers=login_headers(client, lead_assessor.email),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "id": response.json()[0]["id"],
+            "engagement_id": engagement_id,
+            "user_id": lead_assessor.id,
+            "role": "lead",
+            "full_name": lead_assessor.full_name,
+            "email": lead_assessor.email,
+        },
+        {
+            "id": response.json()[1]["id"],
+            "engagement_id": engagement_id,
+            "user_id": demo_users["assessor"].id,
+            "role": "assessor",
+            "full_name": demo_users["assessor"].full_name,
+            "email": demo_users["assessor"].email,
+        },
+    ]
+
+
 def test_last_lead_cannot_be_removed(client, demo_users, lead_assessor) -> None:
     create_response = client.post(
         "/api/engagements",

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.database import get_db
 from app.deps import get_current_user, get_membership, require_in_scope, require_lead
 from app.models import AIConsent, Criterion, Engagement, EngagementMember, EngagementScope, Evidence, EvidencePage, User
-from app.schemas import AIConsentCreate, AIConsentOut, CriterionOut, EngagementCreate, EngagementOut, EngagementPatch, EngagementScopeUpdate, EvidenceOut, MemberAdd, MemberOut, MemberRolePatch, SanitisationApprovalRequest, SanitisationOut, SanitisationRejectRequest, SanitiseTextRequest, SanitiseTextResponse
+from app.schemas import AIConsentCreate, AIConsentOut, CriterionOut, EngagementCreate, EngagementOut, EngagementPatch, EngagementScopeUpdate, EvidenceOut, MemberAdd, MemberDetailOut, MemberOut, MemberRolePatch, SanitisationApprovalRequest, SanitisationOut, SanitisationRejectRequest, SanitiseTextRequest, SanitiseTextResponse
 from app.services.audit import log
 from app.services.evidence import redacted_image_file, save_upload
 from app.services.masking import DETECTOR_VERSION, sanitize_pan_candidates
@@ -59,6 +59,22 @@ def get_engagement(engagement_id: int, db: Session = Depends(get_db), user: User
     item = db.get(Engagement, engagement_id)
     if item is None: raise HTTPException(status_code=404, detail="Engagement not found")
     return _engagement_out(item, get_membership(db, engagement_id, user).role)
+
+@router.get("/{engagement_id}/members", response_model=list[MemberDetailOut])
+def list_members(engagement_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[MemberDetailOut]:
+    get_membership(db, engagement_id, user)
+    rows = db.execute(
+        select(EngagementMember, User)
+        .join(User, User.id == EngagementMember.user_id)
+        .where(EngagementMember.engagement_id == engagement_id)
+        .order_by(EngagementMember.id)
+    ).all()
+    return [
+        MemberDetailOut.model_validate(
+            {**member.__dict__, "full_name": account.full_name, "email": account.email}
+        )
+        for member, account in rows
+    ]
 
 @router.patch("/{engagement_id}", response_model=EngagementOut)
 def update_engagement(engagement_id: int, payload: EngagementPatch, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> EngagementOut:

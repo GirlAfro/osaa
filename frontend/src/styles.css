@@ -57,8 +57,35 @@ input:focus { border-color: #66afe9; outline: 0; box-shadow: 0 0 6px rgb(102 175
 .alert-danger { color: #a94442; background: #f2dede; border-color: #ebccd1; }
 .alert:last-child { margin-bottom: 0; }
 
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 9px 8px; text-align: left; border-bottom: 1px solid var(--border); }
+th { border-bottom: 2px solid var(--border); }
+tr:nth-child(even) { background: #f9f9f9; }
+select { height: 34px; padding: 6px 12px; border: 1px solid #ccc; border-radius: 4px; background: #fff; font: inherit; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.form-grid label { text-transform: capitalize; }
+.form-grid button { align-self: end; }
+.btn-danger { color: #fff; background: #c9302c; border-color: #ac2925; }
+.btn-small { min-height: 30px; padding: 5px 10px; font-size: 13px; }
+.inline-form { display: flex; gap: 10px; margin-top: 20px; }
+.tabs { display: flex; gap: 2px; margin: 0 0 20px; padding: 0; list-style: none; border-bottom: 1px solid var(--border); }
+.tabs button { padding: 10px 15px; color: var(--link); background: #eee; border: 1px solid transparent; cursor: pointer; font: inherit; }
+.tabs .active button { color: var(--text); background: #fff; border-color: var(--border); border-bottom-color: #fff; }
+.tabs button:disabled { color: #999; cursor: not-allowed; }
+.stat-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 15px; }
+.stat-box { text-align: center; }
+.stat-box .panel-body { min-height: 64px; padding: 20px 10px; font-size: 20px; }
+.status { display: inline-block; padding: 3px 6px; border-radius: 3px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.status-planned { background: #777; color: #fff; }
+.status-active { background: #3d8b3d; color: #fff; }
+.status-closed { background: #777; color: #fff; }
+.check-row { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; font-weight: 400; }
+.check-row input { width: auto; height: auto; }
+
 @media (max-width: 650px) {
   .navbar-inner { flex-wrap: wrap; padding: 10px 20px; }
   .nav-links { order: 3; width: 100%; }
   .navbar-user { margin-left: auto; }
+  .form-grid, .stat-grid { grid-template-columns: 1fr; }
+  .inline-form { flex-wrap: wrap; }
 }
