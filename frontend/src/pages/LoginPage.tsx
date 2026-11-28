@@ -18,7 +18,7 @@ export function LoginPage() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError(null)
-    try { await login(username, password); navigate('/', { replace: true }) } catch (loginError) {
+    try { const signedInUser = await login(username, password); navigate(signedInUser.role === 'admin' ? '/users' : '/', { replace: true }) } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : 'Unable to sign in')
     }
   }

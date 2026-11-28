@@ -5,6 +5,8 @@
   --link: #265a88;
   --primary: #337ab7;
   --warning: #f0ad4e;
+  --success: #3d8b3d;
+  --danger: #c9302c;
 }
 
 * { box-sizing: border-box; }
@@ -55,6 +57,7 @@ input:focus { border-color: #66afe9; outline: 0; box-shadow: 0 0 6px rgb(102 175
 .alert { margin: 15px 0; padding: 12px 15px; border: 1px solid transparent; border-radius: 4px; }
 .alert-info { color: #31708f; background: #d9edf7; border-color: #bce8f1; }
 .alert-danger { color: #a94442; background: #f2dede; border-color: #ebccd1; }
+.alert-success { color: #3c763d; background: #dff0d8; border-color: #d6e9c6; }
 .alert:last-child { margin-bottom: 0; }
 
 table { width: 100%; border-collapse: collapse; }
@@ -79,6 +82,11 @@ select { height: 34px; padding: 6px 12px; border: 1px solid #ccc; border-radius:
 .status-planned { background: #777; color: #fff; }
 .status-active { background: #3d8b3d; color: #fff; }
 .status-closed { background: #777; color: #fff; }
+.status-inactive { background: #777; color: #fff; }
+.users-table { overflow-x: auto; }
+.users-table table { min-width: 760px; }
+.form-hint { display: block; margin-top: 5px; color: #777; font-size: 13px; }
+.btn:disabled, select:disabled { cursor: not-allowed; opacity: .65; }
 .check-row { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; font-weight: 400; }
 .check-row input { width: auto; height: auto; }
 

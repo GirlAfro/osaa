@@ -6,7 +6,7 @@ import type { User } from './types'
 
 type AuthContextValue = {
   user: User | null
-  login: (username: string, password: string) => Promise<void>
+  login: (username: string, password: string) => Promise<User>
   logout: () => Promise<void>
 }
 
@@ -27,6 +27,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const nextSession = { accessToken: token.access_token, tokenType: token.token_type, user }
       writeSession(nextSession)
       setSession(nextSession)
+      return user
     },
     async logout() {
       try { await apiRequest('/api/auth/logout') } finally {

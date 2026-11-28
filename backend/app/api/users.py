@@ -15,11 +15,16 @@ router = APIRouter(prefix="/api/users", tags=["users"])
 @router.get("", response_model=list[UserOut])
 def list_users(
     db: Session = Depends(get_db),
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
+    include_inactive: bool = False,
 ) -> list[User]:
-    return list(
-        db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.email)).all()
-    )
+    if include_inactive and current_user.role != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient system role")
+
+    query = select(User).order_by(User.email)
+    if not include_inactive:
+        query = query.where(User.is_active.is_(True))
+    return list(db.scalars(query).all())
 
 
 @router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
