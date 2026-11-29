@@ -73,13 +73,20 @@ class UserOut(ResponseModel):
     created_at: datetime
 
 
+class UserLookupOut(ResponseModel):
+    id: int
+    full_name: str
+    email: EmailAddress
+    role: SystemRole
+
+
 class Token(ResponseModel):
     access_token: str
     token_type: str = "bearer"
 
 
 class EngagementCreate(RequestModel):
-    lead_user_id: int
+    lead_user_id: int | None = None
     client_name: str = Field(min_length=1, max_length=255)
     location: str = Field(min_length=1, max_length=255)
     purpose: str
@@ -122,6 +129,13 @@ class EngagementOut(ResponseModel):
     created_by: int
     created_at: datetime
     my_role: EngagementRole | None = None
+
+
+class EngagementCreateConfirmation(ResponseModel):
+    id: int
+    name: str
+    lead_user_id: int
+    lead_name: str
 
 
 class CriterionOut(ResponseModel):

@@ -36,7 +36,7 @@ def test_lead_assessor_can_create_and_becomes_engagement_lead(client, db_session
     response = client.post(
         "/api/engagements",
         headers=login_headers(client, lead_assessor.email),
-        json=engagement_payload(lead_assessor.id),
+        json={key: value for key, value in engagement_payload(lead_assessor.id).items() if key != "lead_user_id"},
     )
 
     assert response.status_code == 201
@@ -48,7 +48,19 @@ def test_lead_assessor_can_create_and_becomes_engagement_lead(client, db_session
     assert membership.role == "lead"
     audit = db_session.scalar(select(AuditLog).where(AuditLog.action == "create"))
     assert audit is not None
+    assert audit.details["engagement_id"] == response.json()["id"]
     assert audit.details["lead_user_id"] == lead_assessor.id
+    assert audit.details["created_by"] == lead_assessor.id
+
+
+def test_admin_cannot_create_engagement(client, demo_users, lead_assessor) -> None:
+    response = client.post(
+        "/api/engagements",
+        headers=login_headers(client, demo_users["admin"].email),
+        json=engagement_payload(lead_assessor.id),
+    )
+
+    assert response.status_code == 403
 
 
 def test_list_is_member_scoped_and_outsider_gets_404(client, db_session, demo_users, lead_assessor) -> None:
@@ -198,8 +210,17 @@ def test_assessor_can_create_for_lead_without_becoming_member(client, db_session
     engagement_id = response.json()["id"]
 
     assert response.status_code == 201
-    assert response.json()["my_role"] is None
-    assert db_session.scalar(select(EngagementMember).where(EngagementMember.engagement_id == engagement_id, EngagementMember.user_id == lead_assessor.id)).role == "lead"
+    assert response.json() == {
+        "id": engagement_id,
+        "name": "Synthetic engagement",
+        "lead_user_id": lead_assessor.id,
+        "lead_name": lead_assessor.full_name,
+    }
+    lead_membership = db_session.scalar(select(EngagementMember).where(EngagementMember.engagement_id == engagement_id, EngagementMember.user_id == lead_assessor.id))
+    creator_membership = db_session.scalar(select(EngagementMember).where(EngagementMember.engagement_id == engagement_id, EngagementMember.user_id == demo_users["assessor"].id))
+    assert lead_membership is not None
+    assert lead_membership.role == "lead"
+    assert creator_membership is None
     assert client.get(f"/api/engagements/{engagement_id}", headers=login_headers(client, demo_users["assessor"].email)).status_code == 404
     assert client.get("/api/engagements", headers=login_headers(client, demo_users["assessor"].email)).json() == []
 

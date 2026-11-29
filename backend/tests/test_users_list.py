@@ -1,3 +1,5 @@
+from app.models import User
+from app.security import hash_password
 from conftest import TEST_PASSWORD, login_headers
 
 
@@ -45,4 +47,26 @@ def test_assessor_cannot_include_inactive_users_or_see_password_fields(client, d
 
     assert response.status_code == 200
     assert all("password" not in user and "password_hash" not in user for user in response.json())
+
+
+def test_assessor_and_lead_can_list_active_lead_assessors(client, db_session, demo_users, lead_assessor):
+    inactive = User(
+        email="inactive.lead@example.test",
+        full_name="Inactive Lead",
+        password_hash=hash_password(TEST_PASSWORD),
+        role="lead_assessor",
+        is_active=False,
+    )
+    db_session.add(inactive)
+    db_session.commit()
+    expected = [{
+        "id": lead_assessor.id,
+        "full_name": lead_assessor.full_name,
+        "email": lead_assessor.email,
+        "role": "lead_assessor",
+    }]
+    for email in (demo_users["assessor"].email, lead_assessor.email):
+        response = client.get("/api/users?role=lead_assessor", headers=login_headers(client, email))
+        assert response.status_code == 200
+        assert response.json() == expected
 

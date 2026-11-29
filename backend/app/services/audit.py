@@ -14,6 +14,8 @@ def log(
     engagement_id: int | None = None,
     **details: Any,
 ) -> AuditLog:
+    if engagement_id is not None:
+        details.setdefault("engagement_id", engagement_id)
     entry = AuditLog(
         user_id=user.id,
         engagement_id=engagement_id,

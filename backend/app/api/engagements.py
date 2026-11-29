@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.database import get_db
 from app.deps import get_current_user, get_membership, require_in_scope, require_lead
 from app.models import AIConsent, Criterion, Engagement, EngagementMember, EngagementScope, Evidence, EvidencePage, User
-from app.schemas import AIConsentCreate, AIConsentOut, CriterionOut, EngagementCreate, EngagementOut, EngagementPatch, EngagementScopeUpdate, EvidenceOut, MemberAdd, MemberDetailOut, MemberOut, MemberRolePatch, SanitisationApprovalRequest, SanitisationOut, SanitisationRejectRequest, SanitiseTextRequest, SanitiseTextResponse
+from app.schemas import AIConsentCreate, AIConsentOut, CriterionOut, EngagementCreate, EngagementCreateConfirmation, EngagementOut, EngagementPatch, EngagementScopeUpdate, EvidenceOut, MemberAdd, MemberDetailOut, MemberOut, MemberRolePatch, SanitisationApprovalRequest, SanitisationOut, SanitisationRejectRequest, SanitiseTextRequest, SanitiseTextResponse
 from app.services.audit import log
 from app.services.evidence import redacted_image_file, save_upload
 from app.services.masking import DETECTOR_VERSION, sanitize_pan_candidates
@@ -37,17 +37,26 @@ def _get_evidence(db: Session, engagement_id: int, evidence_id: int, user: User)
     if item is None: raise HTTPException(status_code=404, detail="Evidence not found")
     return item
 
-@router.post("", response_model=EngagementOut, status_code=201)
-def create_engagement(payload: EngagementCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> EngagementOut:
-    lead_user = db.get(User, payload.lead_user_id)
+@router.post("", response_model=EngagementOut | EngagementCreateConfirmation, status_code=201)
+def create_engagement(payload: EngagementCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> EngagementOut | EngagementCreateConfirmation:
+    if user.role not in {"lead_assessor", "assessor"}:
+        raise HTTPException(status_code=403, detail="Only assessors can create engagements")
+    lead_user_id = payload.lead_user_id
+    if lead_user_id is None:
+        if user.role != "lead_assessor":
+            raise HTTPException(status_code=422, detail="lead_user_id is required for assessors")
+        lead_user_id = user.id
+    lead_user = db.get(User, lead_user_id)
     if lead_user is None or not lead_user.is_active or lead_user.role != "lead_assessor":
         raise HTTPException(status_code=422, detail="lead_user_id must identify an active lead assessor")
     values = payload.model_dump(exclude={"lead_user_id"})
     item = Engagement(**values, ai_consent_date=datetime.now(UTC) if payload.ai_consent else None, created_by=user.id)
     db.add(item); db.flush()
     db.add(EngagementMember(engagement_id=item.id, user_id=lead_user.id, role="lead")); db.flush()
-    log(db, user, "create", "engagement", str(item.id), engagement_id=item.id, lead_user_id=lead_user.id); db.commit(); db.refresh(item)
-    return _engagement_out(item, "lead" if user.id == lead_user.id else None)
+    log(db, user, "create", "engagement", str(item.id), engagement_id=item.id, lead_user_id=lead_user.id, created_by=user.id); db.commit(); db.refresh(item)
+    if user.id != lead_user.id:
+        return {"id": item.id, "name": item.client_name, "lead_user_id": lead_user.id, "lead_name": lead_user.full_name}
+    return _engagement_out(item, "lead")
 
 @router.get("", response_model=list[EngagementOut])
 def list_engagements(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[EngagementOut]:

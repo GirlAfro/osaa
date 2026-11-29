@@ -5,26 +5,30 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import get_current_user, require_system_role
 from app.models import User
-from app.schemas import UserCreate, UserOut, UserPatch
+from app.schemas import UserCreate, UserLookupOut, UserOut, UserPatch
 from app.security import hash_password
 from app.services.audit import log
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
 
-@router.get("", response_model=list[UserOut])
+@router.get("", response_model=list[UserOut | UserLookupOut])
 def list_users(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     include_inactive: bool = False,
-) -> list[User]:
+    role: str | None = None,
+) -> list[User | UserLookupOut]:
     if include_inactive and current_user.role != "admin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient system role")
 
     query = select(User).order_by(User.email)
-    if not include_inactive:
+    if role is not None:
+        query = query.where(User.role == role, User.is_active.is_(True))
+    elif not include_inactive:
         query = query.where(User.is_active.is_(True))
-    return list(db.scalars(query).all())
+    users = list(db.scalars(query).all())
+    return [UserLookupOut.model_validate(user) for user in users] if role else users
 
 
 @router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
