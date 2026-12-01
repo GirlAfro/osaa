@@ -127,6 +127,8 @@ class EngagementOut(ResponseModel):
     ai_consent_date: datetime | None
     status: EngagementStatus
     created_by: int
+    created_by_user_id: int | None
+    created_by_name: str | None
     created_at: datetime
     my_role: EngagementRole | None = None
 
@@ -244,10 +246,19 @@ class FindingCreate(RequestModel):
     source_analysis_id: int | None = None
 
 
+class ProcedureEntry(RequestModel):
+    procedure_ref: str
+    response: str
+    evidence_ids: list[int] = Field(default_factory=list)
+
+
 class FindingPatch(RequestModel):
     result: FindingResult | None = None
     narrative: str | None = None
     evidence_ids: list[int] | None = None
+    procedures: list[ProcedureEntry] | None = None
+    notes: str | None = None
+    justification: str | None = None
 
 
 class FindingReviewRequest(RequestModel):
@@ -273,6 +284,9 @@ class FindingOut(ResponseModel):
     reviewed_at: datetime | None
     review_comment: str | None
     evidence_ids: list[int]
+    procedures: list[ProcedureEntry] | None
+    notes: str | None
+    justification: str | None
 
 
 class FindingVersionOut(ResponseModel):
@@ -283,6 +297,9 @@ class FindingVersionOut(ResponseModel):
     narrative: str
     text_source: FindingTextSource
     evidence_ids: list[int]
+    procedures: list[ProcedureEntry] | None
+    notes: str | None
+    justification: str | None
     changed_by: int
     changed_at: datetime
 
@@ -297,6 +314,27 @@ class MemberOut(ResponseModel):
 class MemberDetailOut(MemberOut):
     full_name: str
     email: EmailAddress
+
+
+class AssignmentCreate(RequestModel):
+    criterion_id: int
+    assessor_user_id: int
+
+
+class AssignmentOut(ResponseModel):
+    criterion_id: int
+    requirement_id: str
+    title: str
+    assessor_user_id: int
+    assessor_name: str
+
+
+class MyWorkpaperOut(ResponseModel):
+    criterion_id: int
+    requirement_id: str
+    title: str
+    assessor_user_id: int
+    status: str
 
 
 class AttachmentOut(ResponseModel):

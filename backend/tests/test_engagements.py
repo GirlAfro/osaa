@@ -2,7 +2,7 @@ from datetime import date, timedelta
 
 from sqlalchemy import select
 
-from app.models import AuditLog, EngagementMember, User
+from app.models import AuditLog, Engagement, EngagementMember, User
 from app.security import hash_password
 from conftest import TEST_PASSWORD, login_headers
 
@@ -223,6 +223,28 @@ def test_assessor_can_create_for_lead_without_becoming_member(client, db_session
     assert creator_membership is None
     assert client.get(f"/api/engagements/{engagement_id}", headers=login_headers(client, demo_users["assessor"].email)).status_code == 404
     assert client.get("/api/engagements", headers=login_headers(client, demo_users["assessor"].email)).json() == []
+    lead_view = client.get(f"/api/engagements/{engagement_id}", headers=login_headers(client, lead_assessor.email))
+    assert lead_view.json()["created_by_user_id"] == demo_users["assessor"].id
+    assert lead_view.json()["created_by_name"] == demo_users["assessor"].full_name
+
+
+def test_engagement_creator_is_returned_and_old_null_creator_is_safe(client, db_session, lead_assessor) -> None:
+    created = client.post(
+        "/api/engagements",
+        headers=login_headers(client, lead_assessor.email),
+        json=engagement_payload(lead_assessor.id),
+    )
+    assert created.json()["created_by_user_id"] == lead_assessor.id
+    assert created.json()["created_by_name"] == lead_assessor.full_name
+    old = Engagement(
+        client_name="Old engagement", location="London", purpose="Test", scope="Test",
+        start_date=date.today(), end_date=date.today(), created_by=lead_assessor.id,
+    )
+    db_session.add(old); db_session.flush(); db_session.add(EngagementMember(engagement_id=old.id, user_id=lead_assessor.id, role="lead")); db_session.commit()
+    response = client.get(f"/api/engagements/{old.id}", headers=login_headers(client, lead_assessor.email))
+    assert response.status_code == 200
+    assert response.json()["created_by_user_id"] is None
+    assert response.json()["created_by_name"] is None
 
 
 def test_invalid_or_missing_lead_user_is_rejected(client, db_session, demo_users, lead_assessor) -> None:

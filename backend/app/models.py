@@ -99,9 +99,13 @@ class Engagement(Base):
     ai_consent_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="planned")
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
     creator: Mapped[User] = relationship(back_populates="created_engagements", foreign_keys=[created_by])
+    created_by_user: Mapped[User | None] = relationship(foreign_keys=[created_by_user_id])
     members: Mapped[list["EngagementMember"]] = relationship(
         back_populates="engagement", cascade="all, delete-orphan"
     )
@@ -136,6 +140,20 @@ class EngagementScope(Base):
     criterion_id: Mapped[int] = mapped_column(ForeignKey("criteria.id", ondelete="RESTRICT"))
     added_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class EngagementAssignment(Base):
+    __tablename__ = "engagement_assignments"
+    __table_args__ = (
+        UniqueConstraint("engagement_id", "criterion_id", name="uq_engagement_assignments_engagement_criterion"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    engagement_id: Mapped[int] = mapped_column(ForeignKey("engagements.id", ondelete="CASCADE"))
+    criterion_id: Mapped[int] = mapped_column(ForeignKey("criteria.id", ondelete="RESTRICT"))
+    assessor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    assigned_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
 class AIConsent(Base):
@@ -215,6 +233,9 @@ class FindingVersion(Base):
     narrative: Mapped[str] = mapped_column(Text)
     text_source: Mapped[str] = mapped_column(String(30))
     evidence_ids: Mapped[list[int]] = mapped_column(JSON)
+    procedures: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    justification: Mapped[str | None] = mapped_column(Text, nullable=True)
     changed_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 

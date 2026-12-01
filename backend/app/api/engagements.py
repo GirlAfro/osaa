@@ -15,7 +15,11 @@ from app.services.masking import DETECTOR_VERSION, sanitize_pan_candidates
 router = APIRouter(prefix="/api/engagements", tags=["engagements"])
 
 def _engagement_out(item: Engagement, role: str | None) -> EngagementOut:
-    return EngagementOut.model_validate({**item.__dict__, "my_role": role})
+    return EngagementOut.model_validate({
+        **item.__dict__,
+        "created_by_name": item.created_by_user.full_name if item.created_by_user else None,
+        "my_role": role,
+    })
 
 
 def _evidence_out(item: Evidence, engagement_id: int) -> EvidenceOut:
@@ -50,7 +54,12 @@ def create_engagement(payload: EngagementCreate, db: Session = Depends(get_db), 
     if lead_user is None or not lead_user.is_active or lead_user.role != "lead_assessor":
         raise HTTPException(status_code=422, detail="lead_user_id must identify an active lead assessor")
     values = payload.model_dump(exclude={"lead_user_id"})
-    item = Engagement(**values, ai_consent_date=datetime.now(UTC) if payload.ai_consent else None, created_by=user.id)
+    item = Engagement(
+        **values,
+        ai_consent_date=datetime.now(UTC) if payload.ai_consent else None,
+        created_by=user.id,
+        created_by_user_id=user.id,
+    )
     db.add(item); db.flush()
     db.add(EngagementMember(engagement_id=item.id, user_id=lead_user.id, role="lead")); db.flush()
     log(db, user, "create", "engagement", str(item.id), engagement_id=item.id, lead_user_id=lead_user.id, created_by=user.id); db.commit(); db.refresh(item)

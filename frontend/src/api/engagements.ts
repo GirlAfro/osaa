@@ -3,7 +3,7 @@ import { apiRequest } from './client'
 export type Engagement = {
   id: number; client_name: string; location: string; purpose: string; scope: string
   start_date: string; end_date: string; ai_consent: boolean; ai_consent_date: string | null
-  status: string; created_by: number; created_at: string; my_role: 'lead' | 'assessor' | null
+  status: string; created_by: number; created_by_user_id: number | null; created_by_name: string | null; created_at: string; my_role: 'lead' | 'assessor' | null
 }
 export type Criterion = { id: number; requirement_id: string; title: string; requirement_text: string | null; standard_version: string; assessment_question: string }
 export type Member = { id: number; engagement_id: number; user_id: number; role: 'lead' | 'assessor'; full_name: string; email: string }

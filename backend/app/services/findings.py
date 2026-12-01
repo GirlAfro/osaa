@@ -5,7 +5,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from app.deps import get_membership, require_in_scope
-from app.models import AIAnalysis, Evidence, Finding, FindingEvidence, FindingVersion, User
+from app.models import AIAnalysis, EngagementAssignment, Evidence, Finding, FindingEvidence, FindingVersion, User
 from app.services.ai import COMPLETED
 from app.services.audit import log
 from app.services.masking import sanitize_pan_candidates
@@ -20,6 +20,17 @@ def _assessor_membership(db: Session, engagement_id: int, user: User):
     if membership.role not in ASSESSOR_ROLES:
         raise HTTPException(status_code=403, detail="Assessor or lead membership required")
     return membership
+
+
+def _check_assignment(db: Session, engagement_id: int, criterion_id: int, user: User, membership) -> None:
+    assignment = db.scalar(
+        select(EngagementAssignment).where(
+            EngagementAssignment.engagement_id == engagement_id,
+            EngagementAssignment.criterion_id == criterion_id,
+        )
+    )
+    if assignment is not None and membership.role != "lead" and assignment.assessor_user_id != user.id:
+        raise HTTPException(status_code=403, detail="Finding is assigned to another assessor")
 
 
 def _masked(text: str) -> tuple[str, int]:
@@ -44,7 +55,25 @@ def _evidence_ids(db: Session, engagement_id: int, evidence_ids: list[int]) -> l
     return unique_ids
 
 
-def _save_version(db: Session, finding: Finding, user_id: int, evidence_ids: list[int]) -> FindingVersion:
+def _procedure_evidence_ids(db: Session, engagement_id: int, procedures: list[dict]) -> None:
+    evidence_ids = [evidence_id for procedure in procedures for evidence_id in procedure.get("evidence_ids", [])]
+    if not evidence_ids:
+        return
+    unique_ids = list(dict.fromkeys(evidence_ids))
+    rows = list(db.scalars(select(Evidence).where(Evidence.id.in_(unique_ids), Evidence.engagement_id == engagement_id)).all())
+    if len(rows) != len(unique_ids) or any(item.status != "SANITISATION_APPROVED" for item in rows):
+        raise HTTPException(status_code=422, detail="Procedure evidence must belong to the engagement and be approved")
+
+
+def _save_version(
+    db: Session,
+    finding: Finding,
+    user_id: int,
+    evidence_ids: list[int],
+    procedures: list[dict] | None = None,
+    notes: str | None = None,
+    justification: str | None = None,
+) -> FindingVersion:
     version = FindingVersion(
         finding_id=finding.id,
         version=finding.current_version,
@@ -52,6 +81,9 @@ def _save_version(db: Session, finding: Finding, user_id: int, evidence_ids: lis
         narrative=finding.narrative,
         text_source=finding.text_source,
         evidence_ids=evidence_ids,
+        procedures=procedures,
+        notes=notes,
+        justification=justification,
         changed_by=user_id,
         changed_at=finding.updated_at,
     )
@@ -60,7 +92,8 @@ def _save_version(db: Session, finding: Finding, user_id: int, evidence_ids: lis
 
 
 def create_finding(db: Session, user: User, engagement_id: int, criterion_id: int, source_analysis_id: int | None) -> Finding:
-    _assessor_membership(db, engagement_id, user)
+    membership = _assessor_membership(db, engagement_id, user)
+    _check_assignment(db, engagement_id, criterion_id, user, membership)
     require_in_scope(db, engagement_id, criterion_id)
     narrative = ""
     text_source = "MANUAL"
@@ -93,15 +126,49 @@ def create_finding(db: Session, user: User, engagement_id: int, criterion_id: in
     )
     db.add(finding)
     db.flush()
-    _save_version(db, finding, user.id, [])
+    _save_version(db, finding, user.id, [], None, None, None)
     log(db, user, "finding_created", "finding", str(finding.id), engagement_id=engagement_id, finding_id=finding.id, pan_masked_count=pan_count)
     return finding
 
 
-def edit_finding(db: Session, user: User, finding: Finding, result: str | None, narrative: str | None, evidence_ids: list[int] | None) -> Finding:
-    _assessor_membership(db, finding.engagement_id, user)
+_UNSET = object()
+
+
+def _latest_version(db: Session, finding_id: int) -> FindingVersion | None:
+    return db.scalar(
+        select(FindingVersion)
+        .where(FindingVersion.finding_id == finding_id)
+        .order_by(FindingVersion.version.desc())
+    )
+
+
+def edit_finding(
+    db: Session,
+    user: User,
+    finding: Finding,
+    result: str | None,
+    narrative: str | None,
+    evidence_ids: list[int] | None,
+    procedures: object = _UNSET,
+    notes: object = _UNSET,
+    justification: object = _UNSET,
+) -> Finding:
+    membership = _assessor_membership(db, finding.engagement_id, user)
+    _check_assignment(db, finding.engagement_id, finding.criterion_id, user, membership)
     if finding.status not in EDITABLE_STATUSES:
         raise HTTPException(status_code=409, detail="Finding cannot be edited in its current status")
+    current_version = _latest_version(db, finding.id)
+    current_procedures = current_version.procedures if current_version else None
+    current_notes = current_version.notes if current_version else None
+    current_justification = current_version.justification if current_version else None
+    next_procedures = current_procedures if procedures is _UNSET else procedures
+    next_notes = current_notes if notes is _UNSET else notes
+    next_justification = current_justification if justification is _UNSET else justification
+    if next_procedures is not None:
+        _procedure_evidence_ids(db, finding.engagement_id, next_procedures)
+    next_result = finding.result if result is None else result
+    if next_result == "NOT_APPLICABLE" and not str(next_justification or "").strip():
+        raise HTTPException(status_code=422, detail="Justification is required for NOT_APPLICABLE findings")
     existing_ids = _current_evidence_ids(db, finding.id)
     linked_ids = existing_ids if evidence_ids is None else _evidence_ids(db, finding.engagement_id, evidence_ids)
     pan_count = 0
@@ -121,7 +188,7 @@ def edit_finding(db: Session, user: User, finding: Finding, result: str | None, 
     for evidence_id in linked_ids:
         if evidence_id not in existing_ids:
             db.add(FindingEvidence(finding_id=finding.id, evidence_id=evidence_id))
-    _save_version(db, finding, user.id, linked_ids)
+    _save_version(db, finding, user.id, linked_ids, next_procedures, next_notes, next_justification)
     log(db, user, "finding_edited", "finding", str(finding.id), engagement_id=finding.engagement_id, finding_id=finding.id, pan_masked_count=pan_count)
     return finding
 
@@ -132,6 +199,11 @@ def submit_finding(db: Session, user: User, finding: Finding) -> Finding:
         raise HTTPException(status_code=409, detail="Finding cannot be submitted in its current status")
     if finding.result is None or not finding.narrative.strip():
         raise HTTPException(status_code=422, detail="Result and narrative are required")
+    current_version = _latest_version(db, finding.id)
+    if finding.result == "NOT_APPLICABLE" and (
+        current_version is None or not str(current_version.justification or "").strip()
+    ):
+        raise HTTPException(status_code=422, detail="Justification is required for NOT_APPLICABLE findings")
     if finding.result != "NOT_TESTED" and not _current_evidence_ids(db, finding.id):
         raise HTTPException(status_code=422, detail="At least one approved evidence item is required")
     finding.status = "SUBMITTED"
@@ -197,7 +269,16 @@ def reopen_finding(db: Session, user: User, finding: Finding, comment: str) -> F
     finding.reviewed_at = datetime.now(UTC)
     finding.current_version += 1
     finding.updated_at = finding.reviewed_at
-    _save_version(db, finding, user.id, _current_evidence_ids(db, finding.id))
+    current_version = _latest_version(db, finding.id)
+    _save_version(
+        db,
+        finding,
+        user.id,
+        _current_evidence_ids(db, finding.id),
+        current_version.procedures if current_version else None,
+        current_version.notes if current_version else None,
+        current_version.justification if current_version else None,
+    )
     log(db, user, "finding_reopened", "finding", str(finding.id), engagement_id=finding.engagement_id, finding_id=finding.id, comment_length=len(masked_comment), pan_masked_count=pan_count)
     return finding
 

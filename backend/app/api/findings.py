@@ -6,7 +6,7 @@ from app.database import get_db
 from app.deps import get_current_user, get_membership
 from app.models import Finding, FindingEvidence, FindingVersion, User
 from app.schemas import FindingCreate, FindingOut, FindingPatch, FindingReviewRequest, FindingVersionOut
-from app.services.findings import approve_finding, create_finding, edit_finding, reopen_finding, return_finding, submit_finding
+from app.services.findings import _UNSET, approve_finding, create_finding, edit_finding, reopen_finding, return_finding, submit_finding
 
 router = APIRouter(prefix="/api/engagements", tags=["findings"])
 
@@ -15,7 +15,18 @@ def _finding_out(db: Session, finding: Finding) -> FindingOut:
     evidence_ids = list(
         db.scalars(select(FindingEvidence.evidence_id).where(FindingEvidence.finding_id == finding.id)).all()
     )
-    return FindingOut.model_validate({**finding.__dict__, "evidence_ids": evidence_ids})
+    version = db.scalar(
+        select(FindingVersion)
+        .where(FindingVersion.finding_id == finding.id)
+        .order_by(FindingVersion.version.desc())
+    )
+    return FindingOut.model_validate({
+        **finding.__dict__,
+        "evidence_ids": evidence_ids,
+        "procedures": version.procedures if version else None,
+        "notes": version.notes if version else None,
+        "justification": version.justification if version else None,
+    })
 
 
 @router.post("/{engagement_id}/findings", response_model=FindingOut, status_code=201)
@@ -70,7 +81,17 @@ def edit(
     finding = db.scalar(select(Finding).where(Finding.id == finding_id, Finding.engagement_id == engagement_id))
     if finding is None:
         raise HTTPException(status_code=404, detail="Finding not found")
-    finding = edit_finding(db, user, finding, payload.result, payload.narrative, payload.evidence_ids)
+    finding = edit_finding(
+        db,
+        user,
+        finding,
+        payload.result,
+        payload.narrative,
+        payload.evidence_ids,
+        [procedure.model_dump() for procedure in payload.procedures] if "procedures" in payload.model_fields_set else _UNSET,
+        payload.notes if "notes" in payload.model_fields_set else _UNSET,
+        payload.justification if "justification" in payload.model_fields_set else _UNSET,
+    )
     db.commit()
     db.refresh(finding)
     return _finding_out(db, finding)
