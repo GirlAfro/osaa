@@ -191,6 +191,22 @@ class AIAnalysis(Base):
     pan_masked_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
+class AIChatMessage(Base):
+    __tablename__ = "ai_chat_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    engagement_id: Mapped[int] = mapped_column(ForeignKey("engagements.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    criterion_id: Mapped[int | None] = mapped_column(ForeignKey("criteria.id", ondelete="RESTRICT"), nullable=True)
+    role: Mapped[str] = mapped_column(String(20))
+    mode: Mapped[str] = mapped_column(String(30))
+    content: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20))
+    prompt_version: Mapped[str] = mapped_column(String(100))
+    model: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
 class Finding(Base):
     __tablename__ = "findings"
 

@@ -236,6 +236,60 @@ class AIAnalysisResult(RequestModel):
     rationale: str
 
 
+ChatMode = Literal["chat", "draft_workpaper"]
+
+
+class ChatCreate(RequestModel):
+    message: str = Field(min_length=1, max_length=4000)
+    mode: ChatMode = "chat"
+    criterion_id: int | None = None
+    notes: str | None = Field(default=None, max_length=8000)
+
+    @field_validator("message", "notes", mode="before")
+    @classmethod
+    def reject_blank_chat_text(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            raise ValueError("Text must not be blank")
+        return value
+
+
+class ChatMessageOut(ResponseModel):
+    id: int
+    engagement_id: int
+    user_id: int
+    criterion_id: int | None
+    role: Literal["user", "assistant"]
+    mode: ChatMode
+    content: str
+    status: Literal["OK", "BLOCKED", "FAILED"]
+    prompt_version: str
+    model: str
+    created_at: datetime
+
+
+class DraftProcedureOut(RequestModel):
+    procedure_ref: str
+    response: str
+    evidence_ids: list[int]
+
+
+class DraftWorkpaperOut(RequestModel):
+    procedures: list[DraftProcedureOut]
+    suggested_result: Literal["IN_PLACE", "NOT_IN_PLACE", "NOT_APPLICABLE", "NOT_TESTED"]
+    justification: str
+    gaps: list[str]
+
+
+class ChatResponse(ResponseModel):
+    message_id: int
+    answer: str | None = None
+    draft: DraftWorkpaperOut | None = None
+    cited_evidence_ids: list[int] = Field(default_factory=list)
+    invalid_citations: list[int] = Field(default_factory=list)
+    truncated: bool = False
+    status: Literal["OK"] = "OK"
+
+
 FindingResult = Literal["IN_PLACE", "NOT_IN_PLACE", "NOT_APPLICABLE", "NOT_TESTED"]
 FindingStatus = Literal["DRAFT", "SUBMITTED", "APPROVED", "RETURNED"]
 FindingTextSource = Literal["MANUAL", "AI_SUGGESTION", "AI_SUGGESTION_EDITED"]

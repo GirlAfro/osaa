@@ -32,11 +32,15 @@ def _system_prompt() -> str:
     return path.read_text(encoding="utf-8")
 
 
-def _mock_answer(user_prompt: str) -> str:
+def _mock_answer(user_prompt: str, system_prompt: str = "") -> str:
     match = re.search(r"--- evidence_id: (\d+) ---\n(.*?)\n--- end evidence", user_prompt, re.S)
     evidence_id = int(match.group(1)) if match else 0
     text = match.group(2).strip() if match else ""
     quote = text[:120]
+    if "draft_workpaper" in system_prompt:
+        return json.dumps({"procedures": [], "suggested_result": "NOT_TESTED", "justification": "", "gaps": []})
+    if "chat_v1" in system_prompt:
+        return "The supplied evidence can be reviewed against the criterion."
     return json.dumps(
         {
             "observations": [
@@ -52,10 +56,15 @@ def _mock_answer(user_prompt: str) -> str:
     )
 
 
-def call_model(system_prompt: str, user_prompt: str) -> str:
+def call_model(
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float = 0.1,
+    json_mode: bool = True,
+) -> str:
     provider = (settings.ai_provider or "mock").strip().lower()
     if provider == "mock":
-        return _mock_answer(user_prompt)
+        return _mock_answer(user_prompt, system_prompt)
     if provider != "openai":
         raise RuntimeError("Unsupported AI provider")
 
@@ -71,9 +80,9 @@ def call_model(system_prompt: str, user_prompt: str) -> str:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "temperature": 0.1,
+            "temperature": temperature,
             "max_tokens": MAX_TOKENS,
-            "response_format": {"type": "json_object"},
+            **({"response_format": {"type": "json_object"}} if json_mode else {}),
         },
         timeout=settings.ai_timeout_seconds,
     )

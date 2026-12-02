@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.database import get_db
+from app.deps import get_current_user, get_membership, require_ai_consent, require_in_scope
+from app.models import AIChatMessage, User
+from app.schemas import ChatCreate, ChatMessageOut, ChatResponse
+from app.services import ai as ai_service
+from app.services.audit import log
+from app.services.chat import (
+    CHAT_PROMPT_VERSION, DRAFT_PROMPT_VERSION, build_context, draft_json,
+    parse_draft, system_prompt,
+    validate_citations,
+)
+from app.services.masking import scan_pan_candidates_with_diagnostics
+
+router = APIRouter(prefix="/api/engagements", tags=["ai-chat"])
+
+
+def _save(db: Session, item: AIChatMessage) -> None:
+    db.add(item)
+    db.flush()
+
+
+@router.post("/{engagement_id}/chat", response_model=ChatResponse)
+def send_chat(
+    engagement_id: int, payload: ChatCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)
+) -> ChatResponse:
+    get_membership(db, engagement_id, user)
+    require_ai_consent(db, engagement_id)
+    if payload.mode == "draft_workpaper" and payload.criterion_id is None:
+        raise HTTPException(status_code=422, detail="criterion_id is required for draft_workpaper mode")
+    if payload.criterion_id is not None:
+        require_in_scope(db, engagement_id, payload.criterion_id)
+    typed = payload.message + ("\n" + payload.notes if payload.notes else "")
+    if scan_pan_candidates_with_diagnostics(typed)[1]:
+        _save(db, AIChatMessage(engagement_id=engagement_id, user_id=user.id, criterion_id=payload.criterion_id,
+            role="user", mode=payload.mode, content="[blocked: card number detected]", status="BLOCKED",
+            prompt_version=CHAT_PROMPT_VERSION if payload.mode == "chat" else DRAFT_PROMPT_VERSION,
+            model=settings.ai_model or "mock"))
+        log(db, user, "chat_blocked", "ai_chat", None, engagement_id=engagement_id, user_id=user.id)
+        db.commit()
+        raise HTTPException(status_code=422, detail="Card number detected. Remove it and try again.")
+    context, valid_ids, truncated, evidence_text = build_context(db, engagement_id, payload.criterion_id, payload.notes)
+    prompt_version = CHAT_PROMPT_VERSION if payload.mode == "chat" else DRAFT_PROMPT_VERSION
+    model = settings.ai_model or "mock"
+    _save(db, AIChatMessage(engagement_id=engagement_id, user_id=user.id, criterion_id=payload.criterion_id,
+        role="user", mode=payload.mode, content=payload.message, status="OK", prompt_version=prompt_version, model=model))
+    user_prompt = context + "\nassessor request:\n" + payload.message
+    if scan_pan_candidates_with_diagnostics(system_prompt(payload.mode) + "\n" + user_prompt)[1]:
+        return _failed(db, user, engagement_id, payload, "[blocked: card number in prompt]", 502)
+    try:
+        raw = ai_service.call_model(system_prompt(payload.mode), user_prompt, 0.2 if payload.mode == "chat" else 0.1,
+            payload.mode == "draft_workpaper")
+    except (httpx.TimeoutException, TimeoutError, Exception):
+        return _failed(db, user, engagement_id, payload, "[failed: provider error]", 502)
+    return _complete(db, user, engagement_id, payload, raw, valid_ids, evidence_text, truncated, prompt_version, model)
+
+
+def _failed(db: Session, user: User, engagement_id: int, payload: ChatCreate, content: str, code: int) -> ChatResponse:
+    _save(db, AIChatMessage(engagement_id=engagement_id, user_id=user.id, criterion_id=payload.criterion_id,
+        role="assistant", mode=payload.mode, content=content, status="FAILED",
+        prompt_version=CHAT_PROMPT_VERSION if payload.mode == "chat" else DRAFT_PROMPT_VERSION, model=settings.ai_model or "mock"))
+    db.commit()
+    raise HTTPException(status_code=code, detail="AI provider failed")
+
+
+def _complete(db: Session, user: User, engagement_id: int, payload: ChatCreate, raw: str, valid_ids: set[int], evidence_text: dict[int, str], truncated: bool,
+              prompt_version: str, model: str) -> ChatResponse:
+    if scan_pan_candidates_with_diagnostics(raw)[1]:
+        return _failed(db, user, engagement_id, payload, "[blocked: card number in output]", 502)
+    try:
+        if payload.mode == "chat":
+            cited, invalid = validate_citations(raw, valid_ids)
+            answer = raw
+            draft = None
+        else:
+            draft, invalid = parse_draft(raw, valid_ids, evidence_text)
+            cited, _ = validate_citations(raw, valid_ids)
+            answer = draft_json(draft)
+    except Exception:
+        return _failed(db, user, engagement_id, payload, "[failed: invalid model response]", 502)
+    assistant = AIChatMessage(engagement_id=engagement_id, user_id=user.id, criterion_id=payload.criterion_id,
+        role="assistant", mode=payload.mode, content=answer, status="OK", prompt_version=prompt_version, model=model)
+    _save(db, assistant)
+    log(db, user, "chat_message", "ai_chat", str(assistant.id), engagement_id=engagement_id, user_id=user.id,
+        mode=payload.mode, criterion_id=payload.criterion_id)
+    db.commit()
+    return ChatResponse(message_id=assistant.id, answer=answer if payload.mode == "chat" else None, draft=draft,
+        cited_evidence_ids=cited, invalid_citations=invalid, truncated=truncated)
+
+
+@router.get("/{engagement_id}/chat", response_model=list[ChatMessageOut])
+def history(engagement_id: int, limit: int = Query(100, ge=1, le=200), db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[AIChatMessage]:
+    get_membership(db, engagement_id, user)
+    return list(db.scalars(select(AIChatMessage).where(AIChatMessage.engagement_id == engagement_id,
+        AIChatMessage.user_id == user.id).order_by(AIChatMessage.created_at, AIChatMessage.id).limit(limit)).all())
