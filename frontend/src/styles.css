@@ -84,17 +84,37 @@ select { height: 34px; padding: 6px 12px; border: 1px solid #ccc; border-radius:
 .status-closed { background: #777; color: #fff; }
 .status-inactive { background: #777; color: #fff; }
 .status-workpaper { background: #1f7a99; color: #fff; }
+.status-sanitisation_pending { background: #f0ad4e; color: #333; }
+.status-sanitisation_approved { background: #3d8b3d; color: #fff; }
+.status-sanitisation_rejected, .status-failed { background: #c9302c; color: #fff; }
+.status-uploaded { background: #777; color: #fff; }
 .users-table { overflow-x: auto; }
 .users-table table { min-width: 760px; }
 .form-hint { display: block; margin-top: 5px; color: #777; font-size: 13px; }
 .btn:disabled, select:disabled { cursor: not-allowed; opacity: .65; }
 .check-row { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; font-weight: 400; }
 .check-row input { width: auto; height: auto; }
+.evidence-upload-form { display: grid; grid-template-columns: 2fr 1fr auto; gap: 16px; align-items: end; }
+.evidence-upload-form input[type='file'] { height: auto; padding: 8px; }
+.evidence-table { overflow-x: auto; }
+.evidence-table table { min-width: 1150px; }
+.selected-row { background: #eef6fb !important; }
+.link-button { padding: 0; color: var(--link); background: none; border: 0; cursor: pointer; font: inherit; text-decoration: underline; }
+.hash { max-width: 170px; overflow-wrap: anywhere; font-family: monospace; font-size: 12px; }
+.evidence-detail .panel-body { background: #fff; }
+.evidence-page { margin-bottom: 20px; padding: 14px; border: 1px solid var(--border); background: #fafafa; }
+.evidence-page h3 { margin-top: 0; font-size: 17px; font-weight: 500; }
+.sanitised-text { padding: 14px; white-space: pre-wrap; background: #fff; border: 1px solid #e5e5e5; font-family: Georgia, serif; }
+.sanitised-text mark { padding: 2px 4px; color: #7a4b00; background: #ffe6a3; border: 1px solid #e0b34f; }
+.review-box { margin-top: 20px; padding: 15px; border-top: 1px solid var(--border); }
+.review-box h3 { margin-top: 0; font-size: 18px; }
+.reject-label { display: inline-block; width: min(100%, 360px); margin: 0 10px; vertical-align: middle; }
+.rejection-notice { margin-top: 8px; padding: 8px 10px; color: #8a4b08; background: #fcf8e3; border: 1px solid #f0ad4e; border-radius: 4px; font-size: 13px; }
 
 @media (max-width: 650px) {
   .navbar-inner { flex-wrap: wrap; padding: 10px 20px; }
   .nav-links { order: 3; width: 100%; }
   .navbar-user { margin-left: auto; }
-  .form-grid, .stat-grid { grid-template-columns: 1fr; }
+  .form-grid, .stat-grid, .evidence-upload-form { grid-template-columns: 1fr; }
   .inline-form { flex-wrap: wrap; }
 }

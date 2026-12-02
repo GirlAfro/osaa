@@ -1,0 +1,16 @@
+import { useEffect, useState } from 'react'
+
+import { getEvidence, getEvidenceDetail, getSanitisation, type Evidence, type Sanitisation } from '../api/evidence'
+import type { Criterion, Member } from '../api/engagements'
+import { EvidenceDetail } from './EvidenceDetail'
+import { EvidenceList } from './EvidenceList'
+import { EvidenceUpload } from './EvidenceUpload'
+
+export function EvidenceTab({ engagementId, criteria, members, currentUserId, canDecide }: { engagementId: number; criteria: Criterion[]; members: Member[]; currentUserId: number; canDecide: boolean }) {
+  const [items, setItems] = useState<Evidence[]>([]); const [sanitisation, setSanitisation] = useState<Record<number, Sanitisation>>({}); const [selected, setSelected] = useState<Evidence | null>(null); const [error, setError] = useState(''); const [loading, setLoading] = useState(true)
+  async function load() { setError(''); try { const rows = await getEvidence(engagementId); const results = await Promise.all(rows.map(async item => [item.id, await getSanitisation(engagementId, item.id)] as const)); setItems(rows); setSanitisation(Object.fromEntries(results)); if (selected) setSelected(await getEvidenceDetail(engagementId, selected.id)) } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load evidence.') } finally { setLoading(false) } }
+  useEffect(() => { void load() }, [engagementId])
+  async function selectEvidence(id: number) { try { setSelected(await getEvidenceDetail(engagementId, id)) } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load evidence detail.') } }
+  const rejectedByName = (selected && members.find(member => member.user_id === (sanitisation[selected.id]?.sanitisation_decided_by ?? selected.sanitisation_decided_by))?.full_name) ?? null
+  return <><EvidenceUpload engagementId={engagementId} criteria={criteria} onUploaded={load} />{error && <div className="alert alert-danger">{error}</div>}{loading ? <p>Loading evidence...</p> : <EvidenceList items={items} sanitisation={sanitisation} members={members} selectedId={selected?.id ?? null} onSelect={id => void selectEvidence(id)} />}{selected && <EvidenceDetail engagementId={engagementId} evidence={selected} result={sanitisation[selected.id]} rejectedByName={rejectedByName} canDecide={canDecide && selected.collected_by !== currentUserId} onChanged={load} />}</>
+}
