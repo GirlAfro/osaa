@@ -295,15 +295,22 @@ FindingStatus = Literal["DRAFT", "SUBMITTED", "APPROVED", "RETURNED"]
 FindingTextSource = Literal["MANUAL", "AI_SUGGESTION", "AI_SUGGESTION_EDITED"]
 
 
-class FindingCreate(RequestModel):
-    criterion_id: int
-    source_analysis_id: int | None = None
-
-
 class ProcedureEntry(RequestModel):
     procedure_ref: str
     response: str
     evidence_ids: list[int] = Field(default_factory=list)
+
+
+class FindingCreate(RequestModel):
+    criterion_id: int
+    source_analysis_id: int | None = None
+    source_chat_message_id: int | None = None
+    result: FindingResult | None = None
+    narrative: str | None = None
+    evidence_ids: list[int] | None = None
+    procedures: list[ProcedureEntry] | None = None
+    notes: str | None = None
+    justification: str | None = None
 
 
 class FindingPatch(RequestModel):
@@ -328,6 +335,7 @@ class FindingOut(ResponseModel):
     status: FindingStatus
     text_source: FindingTextSource
     source_analysis_id: int | None
+    source_chat_message_id: int | None
     current_version: int
     created_by: int
     created_at: datetime

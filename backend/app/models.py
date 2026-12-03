@@ -220,6 +220,9 @@ class Finding(Base):
     source_analysis_id: Mapped[int | None] = mapped_column(
         ForeignKey("ai_analyses.id", ondelete="SET NULL"), nullable=True
     )
+    source_chat_message_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ai_chat_messages.id", ondelete="SET NULL"), nullable=True
+    )
     current_version: Mapped[int] = mapped_column(Integer, default=1)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

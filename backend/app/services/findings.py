@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
@@ -5,7 +6,8 @@ from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from app.deps import get_membership, require_in_scope
-from app.models import AIAnalysis, EngagementAssignment, Evidence, Finding, FindingEvidence, FindingVersion, User
+from app.models import AIAnalysis, AIChatMessage, EngagementAssignment, Evidence, Finding, FindingEvidence, FindingVersion, User
+from app.schemas import DraftWorkpaperOut
 from app.services.ai import COMPLETED
 from app.services.audit import log
 from app.services.masking import sanitize_pan_candidates
@@ -91,11 +93,49 @@ def _save_version(
     return version
 
 
-def create_finding(db: Session, user: User, engagement_id: int, criterion_id: int, source_analysis_id: int | None) -> Finding:
+def _chat_draft(db: Session, user: User, engagement_id: int, criterion_id: int, message_id: int | None) -> tuple[AIChatMessage | None, DraftWorkpaperOut | None]:
+    if message_id is None:
+        return None, None
+    message = db.get(AIChatMessage, message_id)
+    if message is None or message.engagement_id != engagement_id:
+        raise HTTPException(status_code=422, detail="Chat draft does not belong to this engagement")
+    if message.user_id != user.id:
+        raise HTTPException(status_code=403, detail="Chat draft belongs to another user")
+    if message.role != "assistant" or message.mode != "draft_workpaper" or message.status != "OK":
+        raise HTTPException(status_code=422, detail="Chat message is not a successful workpaper draft")
+    if message.criterion_id != criterion_id:
+        raise HTTPException(status_code=422, detail="Chat draft does not match this criterion")
+    try:
+        return message, DraftWorkpaperOut.model_validate_json(message.content)
+    except (ValueError, json.JSONDecodeError):
+        raise HTTPException(status_code=422, detail="Chat draft JSON is invalid")
+
+
+def _draft_matches(draft: DraftWorkpaperOut, result: str | None, procedures: list[dict] | None, justification: str | None) -> bool:
+    submitted = procedures or []
+    stored = [procedure.model_dump() for procedure in draft.procedures]
+    def clean(items: list[dict]) -> list[dict]:
+        return [{"procedure_ref": str(item["procedure_ref"]).strip(), "response": str(item["response"]).strip(), "evidence_ids": item["evidence_ids"]} for item in items]
+    return result == draft.suggested_result and clean(submitted) == clean(stored) and (justification or "").strip() == draft.justification.strip()
+
+
+def create_finding(
+    db: Session, user: User, engagement_id: int, criterion_id: int, source_analysis_id: int | None,
+    source_chat_message_id: int | None = None, result: str | None = None, narrative: str | None = None,
+    evidence_ids: list[int] | None = None, procedures: list[dict] | None = None,
+    notes: str | None = None, justification: str | None = None,
+) -> Finding:
+    if source_analysis_id is not None and source_chat_message_id is not None:
+        raise HTTPException(status_code=422, detail="Only one AI source may be provided")
     membership = _assessor_membership(db, engagement_id, user)
     _check_assignment(db, engagement_id, criterion_id, user, membership)
     require_in_scope(db, engagement_id, criterion_id)
-    narrative = ""
+    chat_message, chat_draft = _chat_draft(db, user, engagement_id, criterion_id, source_chat_message_id)
+    if chat_draft is not None:
+        result = result or chat_draft.suggested_result
+        procedures = procedures if procedures is not None else [procedure.model_dump() for procedure in chat_draft.procedures]
+        justification = justification if justification is not None else chat_draft.justification
+    narrative = narrative or ""
     text_source = "MANUAL"
     if source_analysis_id is not None:
         analysis = db.get(AIAnalysis, source_analysis_id)
@@ -109,6 +149,14 @@ def create_finding(db: Session, user: User, engagement_id: int, criterion_id: in
         output = analysis.output_json or {}
         narrative = str(output.get("summary") or output.get("rationale") or "")
         text_source = "AI_SUGGESTION"
+    if result == "NOT_APPLICABLE" and not str(justification or "").strip():
+        raise HTTPException(status_code=422, detail="Justification is required for NOT_APPLICABLE findings")
+    procedure_evidence_ids = [evidence_id for procedure in procedures or [] for evidence_id in procedure.get("evidence_ids", [])]
+    linked_ids = _evidence_ids(db, engagement_id, evidence_ids if evidence_ids is not None else procedure_evidence_ids)
+    if procedures is not None:
+        _procedure_evidence_ids(db, engagement_id, procedures)
+    if chat_draft is not None:
+        text_source = "AI_SUGGESTION" if _draft_matches(chat_draft, result, procedures, justification) else "AI_SUGGESTION_EDITED"
     narrative, pan_count = _masked(narrative)
     now = datetime.now(UTC)
     finding = Finding(
@@ -119,6 +167,7 @@ def create_finding(db: Session, user: User, engagement_id: int, criterion_id: in
         status="DRAFT",
         text_source=text_source,
         source_analysis_id=source_analysis_id,
+        source_chat_message_id=chat_message.id if chat_message else None,
         current_version=1,
         created_by=user.id,
         created_at=now,
@@ -126,8 +175,12 @@ def create_finding(db: Session, user: User, engagement_id: int, criterion_id: in
     )
     db.add(finding)
     db.flush()
-    _save_version(db, finding, user.id, [], None, None, None)
-    log(db, user, "finding_created", "finding", str(finding.id), engagement_id=engagement_id, finding_id=finding.id, pan_masked_count=pan_count)
+    finding.result = result
+    _save_version(db, finding, user.id, linked_ids, procedures, notes, justification)
+    details = {"engagement_id": engagement_id, "finding_id": finding.id, "pan_masked_count": pan_count}
+    if chat_message is not None:
+        details["source_chat_message_id"] = chat_message.id
+    log(db, user, "finding_created", "finding", str(finding.id), **details)
     return finding
 
 
@@ -171,13 +224,23 @@ def edit_finding(
         raise HTTPException(status_code=422, detail="Justification is required for NOT_APPLICABLE findings")
     existing_ids = _current_evidence_ids(db, finding.id)
     linked_ids = existing_ids if evidence_ids is None else _evidence_ids(db, finding.engagement_id, evidence_ids)
+    changed = (
+        (narrative is not None and narrative != finding.narrative)
+        or (result is not None and result != finding.result)
+        or (evidence_ids is not None and linked_ids != existing_ids)
+        or (procedures is not _UNSET and next_procedures != current_procedures)
+        or (notes is not _UNSET and next_notes != current_notes)
+        or (justification is not _UNSET and next_justification != current_justification)
+    )
     pan_count = 0
     if result is not None:
         finding.result = result
     if narrative is not None:
         finding.narrative, pan_count = _masked(narrative)
-        if finding.text_source == "AI_SUGGESTION":
+        if finding.text_source == "AI_SUGGESTION" and changed:
             finding.text_source = "AI_SUGGESTION_EDITED"
+    elif finding.text_source == "AI_SUGGESTION" and changed:
+        finding.text_source = "AI_SUGGESTION_EDITED"
     if finding.status == "RETURNED":
         finding.status = "DRAFT"
     finding.current_version += 1

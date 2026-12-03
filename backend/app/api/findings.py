@@ -36,7 +36,12 @@ def create(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> FindingOut:
-    finding = create_finding(db, user, engagement_id, payload.criterion_id, payload.source_analysis_id)
+    finding = create_finding(
+        db, user, engagement_id, payload.criterion_id, payload.source_analysis_id,
+        payload.source_chat_message_id, payload.result, payload.narrative, payload.evidence_ids,
+        [procedure.model_dump() for procedure in payload.procedures] if payload.procedures is not None else None,
+        payload.notes, payload.justification,
+    )
     db.commit()
     db.refresh(finding)
     return _finding_out(db, finding)
