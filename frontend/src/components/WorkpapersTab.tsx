@@ -5,7 +5,7 @@ import type { Criterion, Member } from '../api/engagements'
 import type { Assignment, MyWorkpaper } from '../api/workpapers'
 import { WorkpaperPanel } from './WorkpaperPanel'
 
-type Props = { engagementId: number; criteria: Criterion[]; assignments: Assignment[]; myWorkpapers: MyWorkpaper[]; members: Member[]; userId: number; lead: boolean; initialCriterionId?: number | null }
+type Props = { engagementId: number; criteria: Criterion[]; assignments: Assignment[]; myWorkpapers: MyWorkpaper[]; members: Member[]; userId: number; lead: boolean; aiConsentActive: boolean; initialCriterionId?: number | null }
 export function WorkpapersTab(props: Props) {
   const [findings, setFindings] = useState<Finding[]>([]); const [mine, setMine] = useState(!props.lead); const [selected, setSelected] = useState<number | null>(null); const [error, setError] = useState('')
   async function load() { try { setFindings(await getFindings(props.engagementId)) } catch (e) { setError((e as Error).message) } }
