@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import ai_analyses, assignments, auth, chat, criteria, engagements, findings, reports, users
+from app.api import ai_analyses, assignments, audit, auth, chat, criteria, engagements, findings, reports, users
 from app.config import settings
 
 app = FastAPI(title="OSAA – OnSite Assessment Assistant")
@@ -20,6 +20,7 @@ app.include_router(ai_analyses.router)
 app.include_router(chat.router)
 app.include_router(findings.router)
 app.include_router(reports.router)
+app.include_router(audit.router)
 app.include_router(criteria.router)
 
 

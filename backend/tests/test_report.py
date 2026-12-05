@@ -80,7 +80,8 @@ def test_report_contains_only_approved_in_scope_findings_and_open_count(client, 
     assert len(report["approved_findings"]) == 1
     assert report["approved_findings"][0]["narrative"] == "approved marker"
     assert report["open_requirement_count"] == 1
-    assert report["open_requirements"] == [{"id": open_criterion.requirement_id, "title": open_criterion.title, "status": "open"}]
+    # The latest updated finding is RETURNED, so it is the deterministic current status.
+    assert report["open_requirements"] == [{"criterion": {"id": open_criterion.id, "code": open_criterion.requirement_id, "text": open_criterion.requirement_text}, "status": "RETURNED", "assignee": None}]
     html = client.get(f"/api/engagements/{engagement_id}/report.html", headers=login_headers(client, lead.email)).text
     for marker in ("draft marker", "submitted marker", "returned marker", "out of scope marker"):
         assert marker not in html
