@@ -5,7 +5,7 @@ export type Engagement = {
   start_date: string; end_date: string; ai_consent: boolean; ai_consent_date: string | null
   status: string; created_by: number; created_by_user_id: number | null; created_by_name: string | null; created_at: string; my_role: 'lead' | 'assessor' | null
 }
-export type Criterion = { id: number; requirement_id: string; title: string; requirement_text: string | null; standard_version: string; assessment_question: string }
+export type Criterion = { id: number; requirement_id: string; title: string; requirement_text: string | null; standard_version: string; assessment_question: string; testing_procedures: Array<{ ref: string; text: string }> | null; principal: string | null; principal_title: string | null; section: string | null; section_title: string | null }
 export type Member = { id: number; engagement_id: number; user_id: number; role: 'lead' | 'assessor'; full_name: string; email: string }
 export type Consent = { id: number; engagement_id: number; consent_date: string; given_by_name: string; given_by_role: string; scope_of_ai_use: string; withdrawn: boolean; recorded_by: number; recorded_at: string }
 export type LeadAssessor = { id: number; full_name: string; email: string; role: 'lead_assessor' }

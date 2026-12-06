@@ -8,6 +8,7 @@ import { EvidenceTab } from '../components/EvidenceTab'
 import { Layout } from '../components/Layout'
 import { WorkpapersTab } from '../components/WorkpapersTab'
 import { AiTab } from '../components/AiTab'
+import { ScopePanel } from '../components/ScopePanel'
 import { useAuth } from '../auth/AuthContext'
 
 const tabs = ['Overview', 'Team', 'Assignments', 'Workpapers', 'Scope', 'AI consent', 'Evidence', 'AI assistant', 'AI analysis', 'Findings', 'Report']
@@ -26,7 +27,7 @@ export function EngagementPage() {
     {tab === 'Team' && <Team members={members} users={users} lead={lead} form={memberForm} setForm={setMemberForm} submit={submitMember} action={action} id={engagementId} />}
     {tab === 'Assignments' && <AssignmentsPanel criteria={scopedCriteria} members={members} assignments={assignments} editable={lead} onSave={items => action(() => saveAssignments(engagementId, items), 'Assignments saved')} onOpenWorkpaper={criterionId => { setOpenWorkpaperId(criterionId); setTab('Workpapers') }} />}
     {tab === 'Workpapers' && <WorkpapersTab engagementId={engagementId} criteria={scopedCriteria} assignments={assignments} myWorkpapers={workpapers} members={members} userId={user?.id ?? 0} lead={lead} aiConsentActive={engagement.ai_consent} initialCriterionId={openWorkpaperId} />}
-    {tab === 'Scope' && <section className="panel"><div className="panel-heading">Assessment scope</div><div className="panel-body">{criteria.length === 0 ? <p>No criteria are available.</p> : criteria.map(c => <label className="check-row" key={c.id}><input type="checkbox" disabled={!lead} checked={selected.includes(c.id)} onChange={e => setSelected(e.target.checked ? [...selected, c.id] : selected.filter(id => id !== c.id))} /><span><strong>{c.requirement_id}</strong> {c.title}</span></label>)}{lead && <button className="btn btn-primary" type="button" onClick={() => void action(() => saveScope(engagementId, selected), 'Scope saved')}>Save scope</button>}</div></section>}
+    {tab === 'Scope' && <ScopePanel criteria={criteria} selected={selected} lead={lead} onChange={setSelected} onSave={() => void action(() => saveScope(engagementId, selected), 'Scope saved')} />}
     {tab === 'AI consent' && <ConsentPanel latest={latestConsent} consents={consents} lead={lead} form={consentForm} setForm={setConsentForm} submit={submitConsent} withdraw={() => void action(() => recordConsent(engagementId, { consent_date: new Date().toISOString(), given_by_name: latestConsent?.given_by_name ?? 'Lead assessor', given_by_role: latestConsent?.given_by_role ?? 'Lead assessor', scope_of_ai_use: latestConsent?.scope_of_ai_use ?? 'Assessment support', withdrawn: true }))} />}
     {tab === 'Evidence' && <EvidenceTab engagementId={engagementId} criteria={scopedCriteria} members={members} currentUserId={user?.id ?? 0} canDecide={lead} initialEvidenceId={evidenceFocusId} />}
     {tab === 'AI assistant' && <AiTab engagementId={engagementId} criteria={scopedCriteria} consentActive={engagement.ai_consent} onEvidence={evidenceId => { setEvidenceFocusId(evidenceId); setTab('Evidence') }} />}

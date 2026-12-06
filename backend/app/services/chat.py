@@ -37,9 +37,10 @@ def build_context(
     criterion = db.get(Criterion, criterion_id) if criterion_id is not None else None
     parts = []
     if criterion:
+        procedures = "\n".join(f"{item.get('ref', '')}: {item.get('text', '')}" for item in (criterion.testing_procedures or []))
         parts.append(
-            "criterion code: %s\ncriterion text: %s\nassessment question: %s"
-            % (criterion.requirement_id, criterion.requirement_text or "", criterion.assessment_question)
+            "criterion code: %s\ncriterion text: %s\nassessment question: %s\ntesting procedures:\n%s"
+            % (criterion.requirement_id, criterion.requirement_text or "", criterion.assessment_question, procedures)
         )
     if notes:
         parts.append("assessor notes:\n" + notes)

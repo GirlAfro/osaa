@@ -147,6 +147,11 @@ class CriterionOut(ResponseModel):
     title: str
     requirement_text: str | None
     assessment_question: str
+    testing_procedures: list[dict[str, str]] | None
+    principal: str | None
+    principal_title: str | None
+    section: str | None
+    section_title: str | None
 
 
 class MemberAdd(RequestModel):

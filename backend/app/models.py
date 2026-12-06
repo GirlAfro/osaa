@@ -81,6 +81,11 @@ class Criterion(Base):
     title: Mapped[str] = mapped_column(String(255))
     requirement_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     assessment_question: Mapped[str] = mapped_column(Text, default="")
+    testing_procedures: Mapped[list[dict[str, str]] | None] = mapped_column(JSON, nullable=True)
+    principal: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    principal_title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    section: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    section_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     evidence: Mapped[list["Evidence"]] = relationship(back_populates="criterion")
 
