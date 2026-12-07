@@ -127,6 +127,14 @@ select { height: 34px; padding: 6px 12px; border: 1px solid #ccc; border-radius:
 .chat-composer textarea { display: block; width: 100%; min-height: 90px; margin: 8px 0; padding: 8px; border: 1px solid #ccc; font: inherit; }
 .citation-chip { display: inline-block; margin: 4px; padding: 3px 7px; color: #265a88; background: #eef6fb; border: 1px solid #bce8f1; border-radius: 12px; cursor: pointer; }
 .ai-draft-banner { margin: 15px 0; padding: 12px 15px; color: #8a6d3b; background: #fcf8e3; border: 1px solid #faebcc; border-radius: 4px; }
+.progress-panel { margin-bottom: 20px; padding: 14px; background: #fff; border: 1px solid var(--border); border-radius: 4px; }
+.engagement-stepper { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin: 0; padding: 0; list-style: none; }
+.engagement-stepper button { width: 100%; min-height: 64px; padding: 8px; color: var(--text); background: #eee; border: 1px solid var(--border); text-align: left; cursor: pointer; }
+.engagement-stepper button span, .engagement-stepper button small { display: block; }
+.engagement-stepper button small { margin-top: 4px; color: #777; }
+.step-done button { background: #dff0d8; border-color: #b6d7a8; }
+.step-current button { background: #d9edf7; border-color: #9acfea; }
+.step-upcoming button { color: #777; }
 
 @media (max-width: 650px) {
   .navbar-inner { flex-wrap: wrap; padding: 10px 20px; }
@@ -135,3 +143,4 @@ select { height: 34px; padding: 6px 12px; border: 1px solid #ccc; border-radius:
   .form-grid, .stat-grid, .evidence-upload-form { grid-template-columns: 1fr; }
   .inline-form { flex-wrap: wrap; }
 }
+@media (max-width: 900px) { .engagement-stepper { grid-template-columns: repeat(4, 1fr); } }
