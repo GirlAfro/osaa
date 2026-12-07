@@ -7,6 +7,7 @@ import { EngagementPage } from './pages/EngagementPage'
 import { EngagementsPage } from './pages/EngagementsPage'
 import { LoginPage } from './pages/LoginPage'
 import { UsersPage } from './pages/UsersPage'
+import { SystemAuditPage } from './pages/SystemAuditPage'
 
 export function App() {
   return (
@@ -21,6 +22,7 @@ export function App() {
             </Route>
             <Route element={<RoleRoute allowedRoles={['admin']} />}>
               <Route path="/users" element={<UsersPage />} />
+              <Route path="/audit" element={<SystemAuditPage />} />
             </Route>
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

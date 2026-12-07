@@ -31,6 +31,19 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, token?
   throw new Error(errorMessage(body.detail, `Request failed (${response.status})`))
 }
 
+export async function apiRequestText(path: string): Promise<string> {
+  const token = getStoredToken(); const headers = new Headers()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const response = await fetch(`${API_BASE_URL}${path}`, { headers })
+  if (response.ok) return response.text()
+  const body = await response.json().catch(() => ({})) as { detail?: ErrorDetail }
+  if (response.status === 401) {
+    clearSession()
+    window.location.assign('/login?expired=1')
+  }
+  throw new Error(errorMessage(body.detail, `Request failed (${response.status})`))
+}
+
 function getStoredToken(): string | null {
   try {
     const session = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as { accessToken?: string } | null

@@ -11,6 +11,7 @@ import { AiTab } from '../components/AiTab'
 import { ScopePanel } from '../components/ScopePanel'
 import { useAuth } from '../auth/AuthContext'
 import { EngagementProgress as ProgressStepper } from '../components/EngagementProgress'
+import { ReportPanel } from '../components/ReportPanel'
 
 const leadTabs = ['Overview', 'AI consent', 'Scope', 'Team', 'Assignments', 'Evidence', 'Workpapers', 'Report', 'AI assistant']
 const assessorTabs = ['Overview', 'Workpapers', 'Evidence', 'AI assistant']
@@ -35,7 +36,7 @@ export function EngagementPage() {
     {tab === 'AI consent' && <ConsentPanel latest={latestConsent} consents={consents} lead={lead} form={consentForm} setForm={setConsentForm} submit={submitConsent} withdraw={() => void action(() => recordConsent(engagementId, { consent_date: new Date().toISOString(), given_by_name: latestConsent?.given_by_name ?? 'Lead assessor', given_by_role: latestConsent?.given_by_role ?? 'Lead assessor', scope_of_ai_use: latestConsent?.scope_of_ai_use ?? 'Assessment support', withdrawn: true }))} />}
     {tab === 'Evidence' && <EvidenceTab engagementId={engagementId} criteria={scopedCriteria} members={members} currentUserId={user?.id ?? 0} canDecide={lead} initialEvidenceId={evidenceFocusId} onProgressRefresh={load} />}
     {tab === 'AI assistant' && <AiTab engagementId={engagementId} criteria={scopedCriteria} consentActive={aiConsentActive} onEvidence={evidenceId => { setEvidenceFocusId(evidenceId); setTab('Evidence') }} />}
-    {tab === 'Report' && <section className="panel"><div className="panel-body">{progress?.steps.find(step => step.key === 'report')?.state !== 'done' && <div className="alert alert-warning">The report is incomplete: finish the open requirements first.</div>}<p>Report is available when all scoped workpapers are approved.</p></div></section>}
+    {tab === 'Report' && <ReportPanel engagementId={engagementId} />}
   </Layout>
 }
 

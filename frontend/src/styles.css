@@ -127,6 +127,11 @@ select { height: 34px; padding: 6px 12px; border: 1px solid #ccc; border-radius:
 .chat-composer textarea { display: block; width: 100%; min-height: 90px; margin: 8px 0; padding: 8px; border: 1px solid #ccc; font: inherit; }
 .citation-chip { display: inline-block; margin: 4px; padding: 3px 7px; color: #265a88; background: #eef6fb; border: 1px solid #bce8f1; border-radius: 12px; cursor: pointer; }
 .ai-draft-banner { margin: 15px 0; padding: 12px 15px; color: #8a6d3b; background: #fcf8e3; border: 1px solid #faebcc; border-radius: 4px; }
+.report-header { margin-top: 20px; }
+.status-report { color: #fff; background: #1f7a99; }
+.report-finding { margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.report-finding h3 { margin: 0 0 8px; font-size: 18px; font-weight: 500; }
+.pagination { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
 .progress-panel { margin-bottom: 20px; padding: 14px; background: #fff; border: 1px solid var(--border); border-radius: 4px; }
 .engagement-stepper { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin: 0; padding: 0; list-style: none; }
 .engagement-stepper button { width: 100%; min-height: 64px; padding: 8px; color: var(--text); background: #eee; border: 1px solid var(--border); text-align: left; cursor: pointer; }
@@ -135,7 +140,6 @@ select { height: 34px; padding: 6px 12px; border: 1px solid #ccc; border-radius:
 .step-done button { background: #dff0d8; border-color: #b6d7a8; }
 .step-current button { background: #d9edf7; border-color: #9acfea; }
 .step-upcoming button { color: #777; }
-
 @media (max-width: 650px) {
   .navbar-inner { flex-wrap: wrap; padding: 10px 20px; }
   .nav-links { order: 3; width: 100%; }
