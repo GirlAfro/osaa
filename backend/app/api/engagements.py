@@ -11,6 +11,7 @@ from app.schemas import AIConsentCreate, AIConsentOut, CriterionOut, EngagementC
 from app.services.audit import log
 from app.services.evidence import redacted_image_file, save_upload
 from app.services.masking import DETECTOR_VERSION, sanitize_pan_candidates
+from app.services.engagement_progress import build_progress
 
 router = APIRouter(prefix="/api/engagements", tags=["engagements"])
 
@@ -43,16 +44,8 @@ def _get_evidence(db: Session, engagement_id: int, evidence_id: int, user: User)
 
 @router.post("", response_model=EngagementOut | EngagementCreateConfirmation, status_code=201)
 def create_engagement(payload: EngagementCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> EngagementOut | EngagementCreateConfirmation:
-    if user.role not in {"lead_assessor", "assessor"}:
-        raise HTTPException(status_code=403, detail="Only assessors can create engagements")
-    lead_user_id = payload.lead_user_id
-    if lead_user_id is None:
-        if user.role != "lead_assessor":
-            raise HTTPException(status_code=422, detail="lead_user_id is required for assessors")
-        lead_user_id = user.id
-    lead_user = db.get(User, lead_user_id)
-    if lead_user is None or not lead_user.is_active or lead_user.role != "lead_assessor":
-        raise HTTPException(status_code=422, detail="lead_user_id must identify an active lead assessor")
+    if user.role != "lead_assessor":
+        raise HTTPException(status_code=403, detail="Only lead assessors can create engagements")
     values = payload.model_dump(exclude={"lead_user_id"})
     item = Engagement(
         **values,
@@ -61,10 +54,8 @@ def create_engagement(payload: EngagementCreate, db: Session = Depends(get_db), 
         created_by_user_id=user.id,
     )
     db.add(item); db.flush()
-    db.add(EngagementMember(engagement_id=item.id, user_id=lead_user.id, role="lead")); db.flush()
-    log(db, user, "create", "engagement", str(item.id), engagement_id=item.id, lead_user_id=lead_user.id, created_by=user.id); db.commit(); db.refresh(item)
-    if user.id != lead_user.id:
-        return {"id": item.id, "name": item.client_name, "lead_user_id": lead_user.id, "lead_name": lead_user.full_name}
+    db.add(EngagementMember(engagement_id=item.id, user_id=user.id, role="lead")); db.flush()
+    log(db, user, "create", "engagement", str(item.id), engagement_id=item.id, lead_user_id=user.id, created_by=user.id); db.commit(); db.refresh(item)
     return _engagement_out(item, "lead")
 
 @router.get("", response_model=list[EngagementOut])
@@ -77,6 +68,14 @@ def get_engagement(engagement_id: int, db: Session = Depends(get_db), user: User
     item = db.get(Engagement, engagement_id)
     if item is None: raise HTTPException(status_code=404, detail="Engagement not found")
     return _engagement_out(item, get_membership(db, engagement_id, user).role)
+
+@router.get("/{engagement_id}/progress")
+def engagement_progress(engagement_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, object]:
+    if db.get(Engagement, engagement_id) is None:
+        raise HTTPException(status_code=404, detail="Engagement not found")
+    if db.scalar(select(EngagementMember).where(EngagementMember.engagement_id == engagement_id, EngagementMember.user_id == user.id)) is None:
+        raise HTTPException(status_code=403, detail="Engagement membership required")
+    return build_progress(db, engagement_id, user)
 
 @router.get("/{engagement_id}/members", response_model=list[MemberDetailOut])
 def list_members(engagement_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[MemberDetailOut]:

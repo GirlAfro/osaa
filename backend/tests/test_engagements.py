@@ -66,7 +66,7 @@ def test_admin_cannot_create_engagement(client, demo_users, lead_assessor) -> No
 def test_list_is_member_scoped_and_outsider_gets_404(client, db_session, demo_users, lead_assessor) -> None:
     create_response = client.post(
         "/api/engagements",
-        headers=login_headers(client, demo_users["assessor"].email),
+        headers=login_headers(client, lead_assessor.email),
         json=engagement_payload(lead_assessor.id),
     )
     engagement_id = create_response.json()["id"]
@@ -201,31 +201,13 @@ def test_last_lead_cannot_be_removed(client, demo_users, lead_assessor) -> None:
     assert response.status_code == 409
 
 
-def test_assessor_can_create_for_lead_without_becoming_member(client, db_session, demo_users, lead_assessor) -> None:
+def test_assessor_cannot_create_engagement(client, demo_users, lead_assessor) -> None:
     response = client.post(
         "/api/engagements",
         headers=login_headers(client, demo_users["assessor"].email),
         json=engagement_payload(lead_assessor.id),
     )
-    engagement_id = response.json()["id"]
-
-    assert response.status_code == 201
-    assert response.json() == {
-        "id": engagement_id,
-        "name": "Synthetic engagement",
-        "lead_user_id": lead_assessor.id,
-        "lead_name": lead_assessor.full_name,
-    }
-    lead_membership = db_session.scalar(select(EngagementMember).where(EngagementMember.engagement_id == engagement_id, EngagementMember.user_id == lead_assessor.id))
-    creator_membership = db_session.scalar(select(EngagementMember).where(EngagementMember.engagement_id == engagement_id, EngagementMember.user_id == demo_users["assessor"].id))
-    assert lead_membership is not None
-    assert lead_membership.role == "lead"
-    assert creator_membership is None
-    assert client.get(f"/api/engagements/{engagement_id}", headers=login_headers(client, demo_users["assessor"].email)).status_code == 404
-    assert client.get("/api/engagements", headers=login_headers(client, demo_users["assessor"].email)).json() == []
-    lead_view = client.get(f"/api/engagements/{engagement_id}", headers=login_headers(client, lead_assessor.email))
-    assert lead_view.json()["created_by_user_id"] == demo_users["assessor"].id
-    assert lead_view.json()["created_by_name"] == demo_users["assessor"].full_name
+    assert response.status_code == 403
 
 
 def test_engagement_creator_is_returned_and_old_null_creator_is_safe(client, db_session, lead_assessor) -> None:
@@ -247,15 +229,15 @@ def test_engagement_creator_is_returned_and_old_null_creator_is_safe(client, db_
     assert response.json()["created_by_name"] is None
 
 
-def test_invalid_or_missing_lead_user_is_rejected(client, db_session, demo_users, lead_assessor) -> None:
+def test_lead_user_id_is_ignored_when_lead_creates(client, db_session, demo_users, lead_assessor) -> None:
     inactive = add_user(db_session, "inactive.lead@example.test", "lead_assessor")
     inactive.is_active = False
     db_session.commit()
-    headers = login_headers(client, demo_users["assessor"].email)
+    headers = login_headers(client, lead_assessor.email)
 
     for lead_user_id in (demo_users["assessor"].id, inactive.id):
         response = client.post("/api/engagements", headers=headers, json=engagement_payload(lead_user_id))
-        assert response.status_code == 422
+        assert response.status_code == 201
     missing = client.post("/api/engagements", headers=headers, json={"client_name": "Missing lead"})
     assert missing.status_code == 422
 
