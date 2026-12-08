@@ -5,9 +5,10 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import get_current_user, require_system_role
 from app.models import User
-from app.schemas import UserCreate, UserLookupOut, UserOut, UserPatch
+from app.schemas import UserCreate, UserLookupOut, UserOneTimeOut, UserOut, UserPatch
 from app.security import hash_password
 from app.services.audit import log
+from app.services.passwords import generate_one_time_password, set_password
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -31,12 +32,12 @@ def list_users(
     return [UserLookupOut.model_validate(user) for user in users] if role else users
 
 
-@router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=UserOneTimeOut, status_code=status.HTTP_201_CREATED)
 def create_user(
     payload: UserCreate,
     db: Session = Depends(get_db),
     admin: User = Depends(require_system_role("admin")),
-) -> User:
+) -> dict[str, object]:
     existing_user = db.scalar(select(User).where(User.email == payload.email))
     if existing_user is not None:
         raise HTTPException(
@@ -44,18 +45,51 @@ def create_user(
             detail="A user with this e-mail already exists",
         )
 
+    one_time_password = generate_one_time_password()
     user = User(
         email=payload.email,
         full_name=payload.full_name,
-        password_hash=hash_password(payload.password),
+        password_hash=hash_password(one_time_password),
         role=payload.role,
+        must_change_password=True,
     )
     db.add(user)
     db.flush()
     log(db, admin, "create", "user", str(user.id), email=user.email, role=user.role)
     db.commit()
     db.refresh(user)
+    return {**UserOut.model_validate(user).model_dump(), "must_change_password": user.must_change_password, "one_time_password": one_time_password}
+
+
+@router.post("/{user_id}/unlock", response_model=UserOut)
+def unlock_user(user_id: int, db: Session = Depends(get_db), admin: User = Depends(require_system_role("admin"))) -> User:
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.locked_until = None
+    user.failed_login_attempts = 0
+    user.failed_login_count = 0
+    log(db, admin, "account_unlocked", "user", str(user.id))
+    db.commit()
+    db.refresh(user)
     return user
+
+
+@router.post("/{user_id}/reset-password", response_model=UserOneTimeOut)
+def reset_password(user_id: int, db: Session = Depends(get_db), admin: User = Depends(require_system_role("admin"))) -> dict[str, object]:
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    one_time_password = generate_one_time_password()
+    try:
+        set_password(db, user, one_time_password, must_change=True)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    user.token_version += 1
+    log(db, admin, "password_reset_by_admin", "user", str(user.id))
+    db.commit()
+    db.refresh(user)
+    return {**UserOut.model_validate(user).model_dump(), "must_change_password": user.must_change_password, "one_time_password": one_time_password}
 
 
 @router.get("/{user_id}", response_model=UserOut)

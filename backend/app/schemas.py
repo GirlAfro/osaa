@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 
 from email_validator import EmailNotValidError, validate_email
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from app.config import settings
 
 SystemRole = Literal["admin", "lead_assessor", "assessor"]
 EngagementRole = Literal["lead", "assessor"]
@@ -48,7 +49,6 @@ class ResponseModel(BaseModel):
 class UserCreate(RequestModel):
     email: EmailAddress
     full_name: str = Field(min_length=1, max_length=200)
-    password: str = Field(min_length=12)
     role: SystemRole = "assessor"
 
     @field_validator("email", mode="before")
@@ -57,7 +57,6 @@ class UserCreate(RequestModel):
         if isinstance(value, str):
             return value.strip().lower()
         return value
-
 
 class UserPatch(RequestModel):
     role: SystemRole | None = None
@@ -73,6 +72,11 @@ class UserOut(ResponseModel):
     created_at: datetime
 
 
+class UserOneTimeOut(UserOut):
+    must_change_password: bool
+    one_time_password: str
+
+
 class UserLookupOut(ResponseModel):
     id: int
     full_name: str
@@ -83,6 +87,19 @@ class UserLookupOut(ResponseModel):
 class Token(ResponseModel):
     access_token: str
     token_type: str = "bearer"
+    must_change_password: bool = False
+
+
+class ChangePasswordRequest(RequestModel):
+    current_password: str
+    new_password: str
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, value: str) -> str:
+        if len(value) < settings.password_min_length or not any(char.isalpha() for char in value) or not any(char.isdigit() for char in value):
+            raise ValueError(f"Password must be at least {settings.password_min_length} characters and contain a letter and a digit")
+        return value
 
 
 class EngagementCreate(RequestModel):

@@ -1,18 +1,19 @@
 from collections.abc import Callable
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import AIConsent, EngagementMember, EngagementScope, User
-from app.security import decode_access_token_details
+from app.security import create_access_token, decode_access_token_details
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 
-def get_current_user(
+def get_authenticated_user(
+    response: Response,
     token: str = Depends(oauth2_scheme),
     db: Session = Depends(get_db),
 ) -> User:
@@ -31,6 +32,18 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
             headers={"WWW-Authenticate": "Bearer"},
+        )
+    response.headers["X-Refreshed-Token"] = create_access_token(user.id, token_version)
+    return user
+
+
+def get_current_user(
+    user: User = Depends(get_authenticated_user),
+) -> User:
+    if user.must_change_password:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "password_change_required", "message": "Change your password before continuing"},
         )
     return user
 

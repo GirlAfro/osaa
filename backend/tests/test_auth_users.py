@@ -124,13 +124,15 @@ def test_admin_can_create_user_and_duplicate_email_conflicts(
     payload = {
         "email": "NEW@EXAMPLE.TEST",
         "full_name": "New User",
-        "password": "TEST_ONLY_NEW_USER_PASSWORD_NOT_REUSABLE",
         "role": "assessor",
     }
     response = client.post("/api/users", headers=headers, json=payload)
 
     assert response.status_code == 201
     assert response.json()["email"] == "new@example.test"
+    assert response.json()["id"]
+    assert response.json()["one_time_password"]
+    assert response.json()["must_change_password"] is True
     assert "password_hash" not in response.json()
     assert db_session.scalar(select(AuditLog).where(AuditLog.action == "create")) is not None
 

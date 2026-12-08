@@ -26,7 +26,7 @@ def create_access_token(user_id: int, token_version: int = 0, now: datetime | No
     payload = {
         "sub": str(user_id),
         "iat": now,
-        "exp": now + timedelta(minutes=min(settings.access_token_minutes, 15)),
+        "exp": now + timedelta(minutes=min(settings.access_token_minutes, settings.session_idle_minutes)),
         "ver": token_version,
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)

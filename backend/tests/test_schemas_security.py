@@ -14,7 +14,6 @@ def test_user_create_normalizes_email_and_rejects_extra_fields() -> None:
     user = UserCreate(
         email="LEAD@OSAA.LOCAL",
         full_name="Demo Lead",
-        password="TEST_ONLY_SCHEMA_PASSWORD_NOT_REUSABLE",
         role="lead_assessor",
     )
 
@@ -23,9 +22,8 @@ def test_user_create_normalizes_email_and_rejects_extra_fields() -> None:
         UserCreate(
             email="lead@osaa.local",
             full_name="Demo Lead",
-            password="TEST_ONLY_SCHEMA_PASSWORD_NOT_REUSABLE",
             role="lead_assessor",
-            is_active=True,
+            password="TEST_ONLY_SCHEMA_PASSWORD_NOT_REUSABLE",
         )
 
 

@@ -1,14 +1,13 @@
-import pytest
 from sqlalchemy import func, select
 
 from app.models import AuditLog, User
 from app.security import hash_password
-from conftest import TEST_PASSWORD, login_headers
+from conftest import login_headers
 
 
-def create_user(client, admin_headers, email, password=TEST_PASSWORD, role="assessor"):
+def create_user(client, admin_headers, email, role="assessor"):
     return client.post("/api/users", headers=admin_headers, json={
-        "email": email, "full_name": "Managed User", "password": password, "role": role,
+        "email": email, "full_name": "Managed User", "role": role,
     })
 
 
@@ -16,6 +15,7 @@ def test_admin_can_get_patch_and_reactivate_without_password_hash(client, db_ses
     admin_headers = login_headers(client, demo_users["admin"].email)
     created = create_user(client, admin_headers, "managed@example.test")
     user_id = created.json()["id"]
+    assert created.json()["one_time_password"]
     assert "password_hash" not in client.get(f"/api/users/{user_id}", headers=admin_headers).json()
     changed = client.patch(f"/api/users/{user_id}", headers=admin_headers, json={"role": "lead_assessor", "is_active": False})
     assert changed.status_code == 200
@@ -41,12 +41,6 @@ def test_duplicate_email_returns_409_without_creating_second_user(client, db_ses
     assert duplicate.status_code == 409
     assert duplicate.json()["detail"] == "A user with this e-mail already exists"
     assert db_session.scalar(select(func.count()).select_from(User).where(User.email == email)) == 1
-
-
-@pytest.mark.parametrize("password,status", [("x" * 11, 422), ("x" * 12, 201), ("x" * 13, 201)])
-def test_password_length_boundary(client, demo_users, password, status):
-    response = create_user(client, login_headers(client, demo_users["admin"].email), f"{len(password)}chars@example.test", password)
-    assert response.status_code == status
 
 
 def test_admin_safety_and_no_delete_endpoint(client, db_session, demo_users):
