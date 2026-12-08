@@ -70,10 +70,12 @@ class UserOut(ResponseModel):
     role: SystemRole
     is_active: bool
     created_at: datetime
+    is_locked: bool
+    must_change_password: bool
+    last_login_at: datetime | None
 
 
 class UserOneTimeOut(UserOut):
-    must_change_password: bool
     one_time_password: str
 
 

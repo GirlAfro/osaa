@@ -5,7 +5,7 @@ export const SESSION_KEY = 'osaa.session'
 export type Session = {
   accessToken: string
   tokenType: string
-  user: User
+  user: User | null
 }
 
 export function readSession(): Session | null {
@@ -23,4 +23,9 @@ export function writeSession(session: Session): void {
 
 export function removeSession(): void {
   sessionStorage.removeItem(SESSION_KEY)
+}
+
+export function updateSessionToken(accessToken: string): void {
+  const session = readSession()
+  if (session) writeSession({ ...session, accessToken })
 }

@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 from app.models import User
 from app.security import hash_password
 from conftest import TEST_PASSWORD, login_headers
@@ -69,4 +71,30 @@ def test_assessor_and_lead_can_list_active_lead_assessors(client, db_session, de
         response = client.get("/api/users?role=lead_assessor", headers=login_headers(client, email))
         assert response.status_code == 200
         assert response.json() == expected
+
+
+def test_locked_user_is_reported_and_unlock_clears_the_flag(client, db_session, demo_users):
+    target = demo_users["assessor"]
+    target.locked_until = datetime.now(UTC) + timedelta(minutes=10)
+    db_session.commit()
+    headers = login_headers(client, demo_users["admin"].email)
+
+    listed = client.get("/api/users", headers=headers)
+    assert next(item for item in listed.json() if item["id"] == target.id)["is_locked"] is True
+
+    assert client.post(f"/api/users/{target.id}/unlock", headers=headers).status_code == 200
+    detail = client.get(f"/api/users/{target.id}", headers=headers)
+    assert detail.json()["is_locked"] is False
+
+
+def test_new_user_detail_reports_password_change_required(client, demo_users):
+    headers = login_headers(client, demo_users["admin"].email)
+    created = client.post("/api/users", headers=headers, json={
+        "email": "new-status@example.test", "full_name": "New Status", "role": "assessor",
+    })
+
+    assert created.status_code == 201
+    assert created.json()["must_change_password"] is True
+    detail = client.get(f"/api/users/{created.json()['id']}", headers=headers)
+    assert detail.json()["must_change_password"] is True
 

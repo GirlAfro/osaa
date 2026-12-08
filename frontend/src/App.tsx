@@ -8,6 +8,7 @@ import { EngagementsPage } from './pages/EngagementsPage'
 import { LoginPage } from './pages/LoginPage'
 import { UsersPage } from './pages/UsersPage'
 import { SystemAuditPage } from './pages/SystemAuditPage'
+import { ChangePasswordPage } from './pages/ChangePasswordPage'
 
 export function App() {
   return (
@@ -16,6 +17,7 @@ export function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route element={<ProtectedRoute />}>
+            <Route path="/change-password" element={<ChangePasswordPage />} />
             <Route element={<RoleRoute allowedRoles={['lead_assessor', 'assessor']} />}>
               <Route path="/" element={<EngagementsPage />} />
               <Route path="/engagements/:id" element={<EngagementPage />} />

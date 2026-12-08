@@ -5,7 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import { Navbar } from './Navbar'
 
 export function Layout({ children }: { children: ReactNode }) {
-  const { user, logout } = useAuth()
+  const { user, mustChangePassword, logout } = useAuth()
   const navigate = useNavigate()
 
   async function signOut() {
@@ -13,5 +13,5 @@ export function Layout({ children }: { children: ReactNode }) {
     navigate('/login', { replace: true })
   }
 
-  return <><Navbar user={user} onSignOut={signOut} /><main><div className="container">{children}</div></main></>
+  return <><Navbar user={user} mustChangePassword={mustChangePassword} onSignOut={signOut} /><main><div className="container">{children}</div></main></>
 }

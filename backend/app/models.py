@@ -72,6 +72,13 @@ class User(Base):
     audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="user")
     password_history: Mapped[list["PasswordHistory"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
+    @property
+    def is_locked(self) -> bool:
+        if self.locked_until is None:
+            return False
+        locked_until = self.locked_until if self.locked_until.tzinfo else self.locked_until.replace(tzinfo=UTC)
+        return locked_until > datetime.now(UTC)
+
     @validates("email")
     def normalize_email(self, key: str, value: str) -> str:
         return value.strip().lower()
