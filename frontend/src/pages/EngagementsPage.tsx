@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import { getEngagements, type Engagement } from '../api/engagements'
 import { useAuth } from '../auth/AuthContext'
+import { EngagementCreatePanel } from '../components/EngagementCreatePanel'
 import { Layout } from '../components/Layout'
 
 export function EngagementsPage() {
-  const { user } = useAuth(); const [items, setItems] = useState<Engagement[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState('')
+  const { user } = useAuth(); const navigate = useNavigate(); const [items, setItems] = useState<Engagement[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState('')
   useEffect(() => { getEngagements().then(setItems).catch(e => setError(e instanceof Error ? e.message : 'Unable to load engagements')).finally(() => setLoading(false)) }, [])
-  return <Layout><div className="breadcrumb">Engagements</div><div className="page-header"><h1>{user?.role === 'assessor' ? 'My engagements' : 'Engagements'}</h1><p>PCI DSS assessment engagements</p></div>{error && <div className="alert alert-danger">{error}</div>}{loading ? <p>Loading engagements...</p> : <EngagementTable items={items} />}</Layout>
+  return <Layout><div className="breadcrumb">Engagements</div><div className="page-header"><h1>{user?.role === 'assessor' ? 'My engagements' : 'Engagements'}</h1><p>PCI DSS assessment engagements</p></div>{error && <div className="alert alert-danger">{error}</div>}{user?.role === 'lead_assessor' && <EngagementCreatePanel onCreated={item => navigate(`/engagements/${item.id}`)} onError={setError} />}{loading ? <p>Loading engagements...</p> : <EngagementTable items={items} />}</Layout>
 }
 
 function EngagementTable({ items }: { items: Engagement[] }) {

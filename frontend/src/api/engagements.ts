@@ -10,8 +10,10 @@ export type Member = { id: number; engagement_id: number; user_id: number; role:
 export type Consent = { id: number; engagement_id: number; consent_date: string; given_by_name: string; given_by_role: string; scope_of_ai_use: string; withdrawn: boolean; recorded_by: number; recorded_at: string }
 export type ProgressStep = { key: string; state: 'done' | 'current' | 'upcoming'; detail: string }
 export type EngagementProgress = { steps: ProgressStep[]; current_step: string }
+export type EngagementCreate = { client_name: string; location: string; purpose: string; scope: string; start_date: string; end_date: string; ai_consent?: boolean }
 
 export const getEngagements = () => apiRequest<Engagement[]>('/api/engagements')
+export const createEngagement = (body: EngagementCreate) => apiRequest<Engagement>('/api/engagements', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 export const getEngagement = (id: number) => apiRequest<Engagement>(`/api/engagements/${id}`)
 export const getProgress = (id: number) => apiRequest<EngagementProgress>(`/api/engagements/${id}/progress`)
 export const getMembers = (id: number) => apiRequest<Member[]>(`/api/engagements/${id}/members`)
