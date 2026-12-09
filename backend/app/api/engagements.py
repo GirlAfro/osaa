@@ -31,7 +31,11 @@ def _evidence_out(item: Evidence, engagement_id: int) -> EvidenceOut:
         else None
     )
     return EvidenceOut.model_validate(item).model_copy(
-        update={"redacted_image_link": redacted_image_link}
+        update={
+            "redacted_image_link": redacted_image_link,
+            "collected_by_name": item.collector.full_name,
+            "sanitisation_decided_by_name": item.sanitisation_decider.full_name if item.sanitisation_decider else None,
+        }
     )
 
 def _get_evidence(db: Session, engagement_id: int, evidence_id: int, user: User) -> Evidence:
@@ -199,25 +203,25 @@ def get_evidence(engagement_id: int, evidence_id: int, db: Session = Depends(get
 
 def _sanitisation_result(item: Evidence, engagement_id: int) -> dict[str, object]:
     redacted_image = redacted_image_file(item)
-    return {"evidence_id": item.id, "status": item.status, "sanitised_text": "\n".join(page.text for page in item.pages), "detection_counts": {page.page_number: sum(d.count for d in page.detections) for page in item.pages}, "manual_check_required": item.manual_check_required, "redacted_image_link": f"/api/engagements/{engagement_id}/evidence/{item.id}/sanitised-image" if redacted_image is not None else None, "sanitisation_decided_by": item.sanitisation_decided_by, "sanitisation_decided_at": item.sanitisation_decided_at, "sanitisation_comment": item.sanitisation_comment}
+    return {"evidence_id": item.id, "status": item.status, "sanitised_text": "\n".join(page.text for page in item.pages), "detection_counts": {page.page_number: sum(d.count for d in page.detections) for page in item.pages}, "manual_check_required": item.manual_check_required, "redacted_image_link": f"/api/engagements/{engagement_id}/evidence/{item.id}/sanitised-image" if redacted_image is not None else None, "collected_by": item.collected_by, "collected_by_name": item.collector.full_name, "sanitisation_decided_by": item.sanitisation_decided_by, "sanitisation_decided_by_name": item.sanitisation_decider.full_name if item.sanitisation_decider else None, "sanitisation_decided_at": item.sanitisation_decided_at, "sanitisation_comment": item.sanitisation_comment}
 
 @router.get("/{engagement_id}/evidence/{evidence_id}/sanitisation", response_model=SanitisationOut)
 def sanitisation(engagement_id: int, evidence_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, object]: return _sanitisation_result(_get_evidence(db, engagement_id, evidence_id, user), engagement_id)
 
 @router.post("/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", response_model=SanitisationOut)
 def approve_sanitisation(engagement_id: int, evidence_id: int, payload: SanitisationApprovalRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, object]:
+    if user.role == "admin": raise HTTPException(status_code=403, detail="Administrators cannot decide sanitisation")
     item = _get_evidence(db, engagement_id, evidence_id, user)
-    require_lead(db, engagement_id, user)
-    if item.collected_by == user.id: raise HTTPException(status_code=403, detail="Evidence uploader cannot decide sanitisation")
+    if item.collected_by != user.id: raise HTTPException(status_code=403, detail="Only the evidence uploader can decide sanitisation")
     if item.manual_check_required and not payload.manual_check_confirmed: raise HTTPException(status_code=400, detail="manual_check_confirmed is required")
     if item.status != "SANITISATION_PENDING": raise HTTPException(status_code=409, detail="Evidence is not pending sanitisation")
     item.status = "SANITISATION_APPROVED"; item.sanitisation_decided_by = user.id; item.sanitisation_decided_at = datetime.now(UTC); item.sanitisation_comment = None; result = _sanitisation_result(item, engagement_id); log(db, user, "sanitisation_approve", "evidence", str(item.id), engagement_id=engagement_id, detection_counts=result["detection_counts"], manual_check_confirmed=payload.manual_check_confirmed); db.commit(); return result
 
 @router.post("/{engagement_id}/evidence/{evidence_id}/sanitisation/reject", response_model=SanitisationOut)
 def reject_sanitisation(engagement_id: int, evidence_id: int, payload: SanitisationRejectRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, object]:
+    if user.role == "admin": raise HTTPException(status_code=403, detail="Administrators cannot decide sanitisation")
     item = _get_evidence(db, engagement_id, evidence_id, user)
-    require_lead(db, engagement_id, user)
-    if item.collected_by == user.id: raise HTTPException(status_code=403, detail="Evidence uploader cannot decide sanitisation")
+    if item.collected_by != user.id: raise HTTPException(status_code=403, detail="Only the evidence uploader can decide sanitisation")
     if item.status != "SANITISATION_PENDING": raise HTTPException(status_code=409, detail="Evidence is not pending sanitisation")
     item.status = "SANITISATION_REJECTED"; item.sanitisation_decided_by = user.id; item.sanitisation_decided_at = datetime.now(UTC); item.sanitisation_comment = payload.comment; result = _sanitisation_result(item, engagement_id); log(db, user, "sanitisation_reject", "evidence", str(item.id), engagement_id=engagement_id, detection_counts=result["detection_counts"], comment=payload.comment); db.commit(); return result
 

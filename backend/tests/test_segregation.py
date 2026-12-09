@@ -26,7 +26,7 @@ def upload(client, engagement_id, user, filename="screenshot.png"):
     })
 
 
-def test_uploader_cannot_approve_or_reject_and_member_role_rules(client, db_session, demo_users, lead_assessor, monkeypatch):
+def test_uploader_can_reject_and_other_member_cannot_decide_and_member_role_rules(client, db_session, demo_users, lead_assessor, monkeypatch):
     from app.services import evidence as evidence_service
     monkeypatch.setattr(evidence_service, "_ocr_image", lambda image: ("safe", [], 90.0))
     engagement_id = create_engagement(client, lead_assessor)
@@ -35,8 +35,13 @@ def test_uploader_cannot_approve_or_reject_and_member_role_rules(client, db_sess
     evidence_id = response.json()["id"]
     lead_headers = login_headers(client, lead_assessor.email)
     base = f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation"
-    assert client.post(base + "/approve", headers=login_headers(client, demo_users["assessor"].email), json={}).status_code == 403
-    assert client.post(base + "/reject", headers=login_headers(client, demo_users["assessor"].email), json={"comment": "no"}).status_code == 403
+    assert client.post(base + "/reject", headers=login_headers(client, demo_users["assessor"].email), json={}).status_code == 422
+    assert client.post(base + "/approve", headers=lead_headers, json={}).status_code == 403
+    assert client.post(base + "/reject", headers=lead_headers, json={"comment": "no"}).status_code == 403
+    assert client.post(base + "/reject", headers=login_headers(client, demo_users["assessor"].email), json={"comment": "Needs a clearer scan"}).status_code == 200
+    team_view = client.get(base, headers=lead_headers)
+    assert team_view.status_code == 200
+    assert team_view.json()["sanitisation_comment"] == "Needs a clearer scan"
     demoted = client.patch(f"/api/engagements/{engagement_id}/members/{demo_users['assessor'].id}", headers=lead_headers, json={"engagement_role": "assessor"})
     assert demoted.status_code == 200
     denied = client.patch(f"/api/engagements/{engagement_id}/members/{demo_users['assessor'].id}", headers=login_headers(client, demo_users["assessor"].email), json={"engagement_role": "assessor"})
@@ -51,7 +56,7 @@ def test_original_is_lead_only_and_deleted_after_approval(client, db_session, de
     monkeypatch.setattr(evidence_service, "_ocr_image", lambda image: ("safe", [], 90.0))
     engagement_id = create_engagement(client, lead_assessor)
     add_member(db_session, engagement_id, demo_users["assessor"].id)
-    uploaded = upload(client, engagement_id, demo_users["assessor"])
+    uploaded = upload(client, engagement_id, lead_assessor)
     evidence_id = uploaded.json()["id"]
     lead_headers = login_headers(client, lead_assessor.email)
     assessor_headers = login_headers(client, demo_users["assessor"].email)
@@ -72,3 +77,20 @@ def test_original_is_lead_only_and_deleted_after_approval(client, db_session, de
     assert row.storage_path is None
     assert row.sha256
     assert db_session.scalar(__import__("sqlalchemy", fromlist=["select"]).select(AuditLog).where(AuditLog.action == "original_deleted"))
+
+
+def test_lead_own_upload_can_approve_or_reject_and_admin_is_denied(client, db_session, demo_users, lead_assessor, monkeypatch):
+    from app.services import evidence as evidence_service
+    monkeypatch.setattr(evidence_service, "_ocr_image", lambda image: ("safe", [], 90.0))
+    engagement_id = create_engagement(client, lead_assessor)
+    lead_headers = login_headers(client, lead_assessor.email)
+    admin_headers = login_headers(client, demo_users["admin"].email)
+    first = upload(client, engagement_id, lead_assessor)
+    first_path = f"/api/engagements/{engagement_id}/evidence/{first.json()['id']}/sanitisation"
+    assert client.post(first_path + "/approve", headers=admin_headers, json={}).status_code == 403
+    assert client.post(first_path + "/approve", headers=lead_headers, json={}).status_code == 200
+    second = upload(client, engagement_id, lead_assessor)
+    second_path = f"/api/engagements/{engagement_id}/evidence/{second.json()['id']}/sanitisation"
+    rejected = client.post(second_path + "/reject", headers=lead_headers, json={"comment": "Please replace this evidence."})
+    assert rejected.status_code == 200
+    assert rejected.json()["sanitisation_comment"] == "Please replace this evidence."

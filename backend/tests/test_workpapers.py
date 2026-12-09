@@ -2,7 +2,8 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from app.models import AuditLog, EngagementAssignment, EngagementScope, Evidence, Finding, FindingVersion
+from app.models import AIConsent, AuditLog, EngagementAssignment, EngagementScope, Evidence, Finding, FindingVersion
+from app.services import ai as ai_service
 from conftest import TEST_PASSWORD, login_headers
 from test_findings import make_criterion, make_engagement, make_user
 
@@ -101,6 +102,27 @@ def test_assignment_controls_finding_creation_and_my_workpapers(client, db_sessi
     assert create_finding(client, other, engagement_id, criterion.id).status_code == 403
     workpapers = client.get(f"/api/engagements/{engagement_id}/my-workpapers", headers=login_headers(client, assessor.email))
     assert [(row["criterion_id"], row["status"]) for row in workpapers.json()] == [(criterion.id, "DRAFT"), (second.id, "NOT_STARTED")]
+
+
+def test_lead_can_use_ai_and_submit_a_self_assigned_workpaper(client, db_session, monkeypatch):
+    lead, engagement_id, criterion = scoped_context(client, db_session)
+    db_session.add(AIConsent(engagement_id=engagement_id, consent_date=datetime.now(UTC), given_by_name="Client",
+        given_by_role="Owner", scope_of_ai_use="Workpapers", recorded_by=lead.id))
+    db_session.commit()
+    headers = login_headers(client, lead.email)
+    assigned = client.put(f"/api/engagements/{engagement_id}/assignments", headers=headers,
+        json=[{"criterion_id": criterion.id, "assessor_user_id": lead.id}])
+    assert assigned.status_code == 200
+    monkeypatch.setattr(ai_service, "call_model", lambda *_: '{"procedures": [], "suggested_result": "NOT_TESTED", "justification": "", "gaps": []}')
+    draft = client.post(f"/api/engagements/{engagement_id}/chat", headers=headers,
+        json={"message": "Draft this workpaper", "mode": "draft_workpaper", "criterion_id": criterion.id})
+    assert draft.status_code == 200
+    finding = client.post(f"/api/engagements/{engagement_id}/findings", headers=headers, json={
+        "criterion_id": criterion.id, "result": "NOT_TESTED", "narrative": "AI-assisted assessment narrative.", "procedures": [], "justification": "",
+        "source_chat_message_id": draft.json()["message_id"]})
+    assert finding.status_code == 201
+    submitted = client.post(f"/api/engagements/{engagement_id}/findings/{finding.json()['id']}/submit", headers=headers)
+    assert submitted.status_code == 200
 
 
 def test_assignment_rejects_out_of_scope_and_inactive_assessor(client, db_session):

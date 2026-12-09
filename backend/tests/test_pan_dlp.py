@@ -180,7 +180,12 @@ def test_image_redaction_approval_audit_and_outsider_404(client, db_session, dem
     assert check.json()["redacted_image_link"]
     image = client.get(check.json()["redacted_image_link"], headers=login_headers(client, lead_assessor.email))
     assert image.status_code == 200
-    approved = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", headers=login_headers(client, lead_assessor.email), json={})
+    assessor_headers = login_headers(client, demo_users["assessor"].email)
+    lead_headers = login_headers(client, lead_assessor.email)
+    base = f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation"
+    assert client.post(base + "/approve", headers=lead_headers, json={}).status_code == 403
+    assert client.post(base + "/reject", headers=lead_headers, json={"comment": "not yours"}).status_code == 403
+    approved = client.post(base + "/approve", headers=assessor_headers, json={})
     assert approved.status_code == 200
     assert approved.json()["status"] == "SANITISATION_APPROVED"
     assert db_session.scalar(select(AuditLog).where(AuditLog.action == "sanitisation_approve")) is not None
@@ -204,7 +209,9 @@ def test_approved_redacted_image_is_member_only_and_links_are_exposed(client, db
     assert link
     assert client.get(f"/api/engagements/{engagement_id}/evidence", headers=lead_headers).json()[0]["redacted_image_link"] == link
     assert client.get(f"/api/engagements/{engagement_id}/evidence/{evidence_id}", headers=lead_headers).json()["redacted_image_link"] == link
-    approved = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", headers=lead_headers, json={})
+    assert client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", headers=lead_headers, json={}).status_code == 403
+    assert client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/reject", headers=lead_headers, json={"comment": "not yours"}).status_code == 403
+    approved = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", headers=headers, json={})
     assert approved.status_code == 200
     image = client.get(link, headers=lead_headers)
     assert image.status_code == 200
@@ -230,7 +237,7 @@ def test_reject_whitespace_comment_returns_422_without_changing_status(client, d
     lead_headers = login_headers(client, lead_assessor.email)
     upload = client.post(f"/api/engagements/{engagement_id}/evidence", headers=headers, files={"file": ("screenshot.png", (Path(__file__).parents[2] / "test-data" / "screenshot.png").read_bytes(), "image/png")})
     evidence_id = upload.json()["id"]
-    reject = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/reject", headers=lead_headers, json={"comment": comment})
+    reject = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/reject", headers=headers, json={"comment": comment})
     assert reject.status_code == 422
     assert db_session.get(__import__("app.models", fromlist=["Evidence"]).Evidence, evidence_id).status == "SANITISATION_PENDING"
 
@@ -270,11 +277,16 @@ def test_postgresql_approval_persists_status_and_decision_record(client, db_sess
     _add_assessor_member(db_session, engagement_id, demo_users)
     uploaded = client.post(f"/api/engagements/{engagement_id}/evidence", headers=login_headers(client, demo_users["assessor"].email), files={"file": ("screenshot.png", (Path(__file__).parents[2] / "test-data" / "screenshot.png").read_bytes(), "image/png")})
     evidence_id = uploaded.json()["id"]
-    approved = client.post(f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", headers=login_headers(client, lead_assessor.email), json={})
+    assessor_headers = login_headers(client, demo_users["assessor"].email)
+    lead_headers = login_headers(client, lead_assessor.email)
+    base = f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation"
+    assert client.post(base + "/approve", headers=lead_headers, json={}).status_code == 403
+    assert client.post(base + "/reject", headers=lead_headers, json={"comment": "not yours"}).status_code == 403
+    approved = client.post(base + "/approve", headers=assessor_headers, json={})
     assert approved.status_code == 200
     row = db_session.execute(select(__import__("app.models", fromlist=["Evidence"]).Evidence).where(__import__("app.models", fromlist=["Evidence"]).Evidence.id == evidence_id)).scalar_one()
     assert row.status == "SANITISATION_APPROVED"
-    assert row.sanitisation_decided_by == lead_assessor.id
+    assert row.sanitisation_decided_by == demo_users["assessor"].id
     assert row.sanitisation_decided_at is not None
 
 
@@ -286,8 +298,12 @@ def test_manual_check_confirmation_and_reject_comment(client, db_session, demo_u
     upload = client.post(f"/api/engagements/{engagement_id}/evidence", headers=login_headers(client, demo_users["assessor"].email), files={"file": ("screenshot.png", (Path(__file__).parents[2] / "test-data" / "screenshot.png").read_bytes(), "image/png")})
     evidence_id = upload.json()["id"]
     base = f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation"
-    assert client.post(base + "/approve", headers=login_headers(client, lead_assessor.email), json={}).status_code == 400
-    assert client.post(base + "/reject", headers=login_headers(client, lead_assessor.email), json={}).status_code == 422
-    rejected = client.post(base + "/reject", headers=login_headers(client, lead_assessor.email), json={"comment": "Manual review required"})
+    assessor_headers = login_headers(client, demo_users["assessor"].email)
+    lead_headers = login_headers(client, lead_assessor.email)
+    assert client.post(base + "/approve", headers=lead_headers, json={}).status_code == 403
+    assert client.post(base + "/reject", headers=lead_headers, json={"comment": "not yours"}).status_code == 403
+    assert client.post(base + "/approve", headers=assessor_headers, json={}).status_code == 400
+    assert client.post(base + "/reject", headers=assessor_headers, json={}).status_code == 422
+    rejected = client.post(base + "/reject", headers=assessor_headers, json={"comment": "Manual review required"})
     assert rejected.status_code == 200
     assert rejected.json()["status"] == "SANITISATION_REJECTED"

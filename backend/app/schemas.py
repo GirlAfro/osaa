@@ -486,6 +486,7 @@ class EvidenceOut(ResponseModel):
     doc_reference: str | None
     collected_at: datetime
     collected_by: int
+    collected_by_name: str | None = None
     notes: str | None
     created_at: datetime
     status: str
@@ -493,6 +494,7 @@ class EvidenceOut(ResponseModel):
     manual_check_required: bool
     redacted_image_link: str | None = None
     sanitisation_decided_by: int | None = None
+    sanitisation_decided_by_name: str | None = None
     sanitisation_decided_at: datetime | None = None
     sanitisation_comment: str | None = None
     attachments: list[AttachmentOut] = Field(default_factory=list)
@@ -590,6 +592,12 @@ class SanitisationOut(ResponseModel):
     detection_counts: dict[int, int]
     manual_check_required: bool
     redacted_image_link: str | None
+    collected_by: int
+    collected_by_name: str
+    sanitisation_decided_by: int | None
+    sanitisation_decided_by_name: str | None
+    sanitisation_decided_at: datetime | None
+    sanitisation_comment: str | None
 
 
 class AuditLogOut(ResponseModel):
