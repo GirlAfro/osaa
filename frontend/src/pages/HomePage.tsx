@@ -1,4 +1,4 @@
-import { Layout } from '../components/Layout'
+import { Layout } from "../components/Layout";
 
 export function HomePage() {
   return (
@@ -15,5 +15,5 @@ export function HomePage() {
         </div>
       </section>
     </Layout>
-  )
+  );
 }
