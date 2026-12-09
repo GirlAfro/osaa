@@ -268,6 +268,7 @@ class ChatCreate(RequestModel):
     mode: ChatMode = "chat"
     criterion_id: int | None = None
     notes: str | None = Field(default=None, max_length=8000)
+    conversation_id: int | None = None
 
     @field_validator("message", "notes", mode="before")
     @classmethod
@@ -281,6 +282,7 @@ class ChatMessageOut(ResponseModel):
     id: int
     engagement_id: int
     user_id: int
+    conversation_id: int | None
     criterion_id: int | None
     role: Literal["user", "assistant"]
     mode: ChatMode
@@ -306,12 +308,23 @@ class DraftWorkpaperOut(RequestModel):
 
 class ChatResponse(ResponseModel):
     message_id: int
+    conversation_id: int
     answer: str | None = None
     draft: DraftWorkpaperOut | None = None
     cited_evidence_ids: list[int] = Field(default_factory=list)
     invalid_citations: list[int] = Field(default_factory=list)
     truncated: bool = False
     status: Literal["OK"] = "OK"
+
+
+class ConversationOut(ResponseModel):
+    id: int
+    engagement_id: int
+    user_id: int
+    criterion_id: int | None
+    title: str
+    created_at: datetime
+    updated_at: datetime
 
 
 FindingResult = Literal["IN_PLACE", "NOT_IN_PLACE", "NOT_APPLICABLE", "NOT_TESTED"]

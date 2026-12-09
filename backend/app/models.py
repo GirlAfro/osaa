@@ -219,12 +219,27 @@ class AIAnalysis(Base):
     pan_masked_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
+class AIConversation(Base):
+    __tablename__ = "ai_conversations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    engagement_id: Mapped[int] = mapped_column(ForeignKey("engagements.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    criterion_id: Mapped[int | None] = mapped_column(ForeignKey("criteria.id", ondelete="RESTRICT"), nullable=True)
+    title: Mapped[str] = mapped_column(String(60))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    messages: Mapped[list["AIChatMessage"]] = relationship(back_populates="conversation", cascade="all, delete-orphan")
+
+
 class AIChatMessage(Base):
     __tablename__ = "ai_chat_messages"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     engagement_id: Mapped[int] = mapped_column(ForeignKey("engagements.id", ondelete="CASCADE"))
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    conversation_id: Mapped[int | None] = mapped_column(ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=True)
     criterion_id: Mapped[int | None] = mapped_column(ForeignKey("criteria.id", ondelete="RESTRICT"), nullable=True)
     role: Mapped[str] = mapped_column(String(20))
     mode: Mapped[str] = mapped_column(String(30))
@@ -233,6 +248,8 @@ class AIChatMessage(Base):
     prompt_version: Mapped[str] = mapped_column(String(100))
     model: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    conversation: Mapped[AIConversation | None] = relationship(back_populates="messages")
 
 
 class Finding(Base):

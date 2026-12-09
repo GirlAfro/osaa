@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import Criterion, Evidence
+from app.models import AIChatMessage, Criterion, Evidence
 from app.schemas import DraftWorkpaperOut
 from app.services.evidence import get_ai_ready_text
 from app.services.ai import _normalise
@@ -16,6 +16,7 @@ from app.services.ai import _normalise
 CONTEXT_LIMIT = 60000
 CHAT_PROMPT_VERSION = "chat_v1"
 DRAFT_PROMPT_VERSION = "workpaper_draft_v1"
+HISTORY_LIMIT = 12000
 
 
 def system_prompt(mode: str) -> str:
@@ -76,8 +77,47 @@ def validate_citations(text: str, valid_ids: set[int]) -> tuple[list[int], list[
     return [value for value in cited if value in valid_ids], [value for value in cited if value not in valid_ids]
 
 
+def conversation_history(db: Session, conversation_id: int) -> str:
+    rows = list(db.scalars(select(AIChatMessage).where(
+        AIChatMessage.conversation_id == conversation_id,
+        AIChatMessage.status == "OK",
+        AIChatMessage.role.in_(["user", "assistant"]),
+    ).order_by(AIChatMessage.created_at, AIChatMessage.id)).all())
+    turns = [f"{item.role}: {item.content}" for item in rows]
+    while turns and len("\n".join(turns)) > HISTORY_LIMIT:
+        turns.pop(0)
+    return "\n".join(turns)
+
+
 def parse_draft(raw: str, valid_ids: set[int], evidence_text: dict[int, str]) -> tuple[DraftWorkpaperOut, list[int]]:
-    draft = DraftWorkpaperOut.model_validate_json(raw)
+    payload = raw.strip()
+    fenced = re.search(r"```(?:json)?\s*(.*?)```", payload, re.IGNORECASE | re.DOTALL)
+    if fenced:
+        payload = fenced.group(1).strip()
+    start = payload.find("{")
+    if start < 0:
+        raise ValueError("Draft JSON object not found")
+    depth = 0
+    quoted = False
+    escaped = False
+    end = None
+    for index in range(start, len(payload)):
+        char = payload[index]
+        if char == '"' and not escaped:
+            quoted = not quoted
+        escaped = char == "\\" and not escaped
+        if quoted:
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                end = index + 1
+                break
+    if end is None:
+        raise ValueError("Draft JSON object is incomplete")
+    draft = DraftWorkpaperOut.model_validate_json(payload[start:end])
     _, invalid_citations = validate_citations(raw, valid_ids)
     invalid = list(invalid_citations)
     for procedure in draft.procedures:
