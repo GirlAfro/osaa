@@ -46,11 +46,11 @@ def _conversation(db: Session, user: User, engagement_id: int, payload: ChatCrea
 @router.post("/{engagement_id}/chat", response_model=ChatResponse)
 def send_chat(engagement_id: int, payload: ChatCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> ChatResponse:
     get_membership(db, engagement_id, user)
-    require_ai_consent(db, engagement_id)
+    require_ai_consent(db, engagement_id, user)
     if payload.mode == "draft_workpaper" and payload.criterion_id is None:
         raise HTTPException(status_code=422, detail="criterion_id is required for draft_workpaper mode")
     if payload.criterion_id is not None:
-        require_in_scope(db, engagement_id, payload.criterion_id)
+        require_in_scope(db, engagement_id, payload.criterion_id, user)
     conversation = _conversation(db, user, engagement_id, payload)
     prompt_version = CHAT_PROMPT_VERSION if payload.mode == "chat" else DRAFT_PROMPT_VERSION
     model = settings.ai_model or "mock"
@@ -59,7 +59,7 @@ def send_chat(engagement_id: int, payload: ChatCreate, db: Session = Depends(get
         _save(db, AIChatMessage(engagement_id=engagement_id, user_id=user.id, conversation_id=conversation.id,
             criterion_id=payload.criterion_id, role="user", mode=payload.mode, content="[blocked: card number detected]",
             status="BLOCKED", prompt_version=prompt_version, model=model))
-        log(db, user, "chat_blocked", "ai_chat", None, engagement_id=engagement_id, user_id=user.id)
+        log(db, user, "chat_blocked", "ai_chat", None, engagement_id=engagement_id, user_id=user.id, mode=payload.mode, message_length=len(payload.message), reason_code="pan_guard", outcome="DENIED")
         db.commit()
         raise HTTPException(status_code=422, detail="Card number detected. Remove it and try again.")
     context, valid_ids, truncated, evidence_text = build_context(db, engagement_id, payload.criterion_id, payload.notes)
@@ -90,6 +90,7 @@ def _failed(db: Session, user: User, engagement_id: int, payload: ChatCreate, co
         criterion_id=payload.criterion_id, role="assistant", mode=payload.mode, content=content, status="FAILED",
         prompt_version=CHAT_PROMPT_VERSION if payload.mode == "chat" else DRAFT_PROMPT_VERSION, model=settings.ai_model or "mock")
     _save(db, item)
+    log(db, user, "chat_blocked" if content.startswith("[blocked:") else "chat_failed", "ai_chat", str(item.id), engagement_id=engagement_id, mode=payload.mode, message_length=len(payload.message), reason_code="output_pan_guard" if "card number" in detail.lower() else "provider_error", outcome="DENIED" if content.startswith("[blocked:") else "SUCCESS")
     db.commit()
     raise HTTPException(status_code=code, detail=detail)
 
@@ -125,7 +126,9 @@ def _complete(db: Session, user: User, engagement_id: int, payload: ChatCreate, 
     _save(db, assistant)
     conversation.updated_at = datetime.now(UTC)
     log(db, user, "chat_message", "ai_chat", str(assistant.id), engagement_id=engagement_id, user_id=user.id,
-        mode=payload.mode, criterion_id=payload.criterion_id, conversation_id=conversation.id)
+        mode=payload.mode, criterion_id=payload.criterion_id, conversation_id=conversation.id, message_length=len(payload.message))
+    if payload.mode == "draft_workpaper":
+        log(db, user, "draft_requested", "ai_chat", str(assistant.id), engagement_id=engagement_id, criterion_id=payload.criterion_id)
     db.commit()
     return ChatResponse(message_id=assistant.id, conversation_id=conversation.id, answer=answer if payload.mode == "chat" else None,
         draft=draft, cited_evidence_ids=cited, invalid_citations=invalid, truncated=truncated)

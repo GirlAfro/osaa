@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import AIConsent, EngagementMember, EngagementScope, User
 from app.security import create_access_token, decode_access_token_details
+from app.services.audit import persist_denied
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
@@ -49,8 +50,9 @@ def get_current_user(
 
 
 def require_system_role(*roles: str) -> Callable[..., User]:
-    def role_dependency(user: User = Depends(get_current_user)) -> User:
+    def role_dependency(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
         if user.role not in roles:
+            persist_denied(user, "access_denied", "system_audit", reason_code="insufficient_system_role", db=db)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Insufficient system role",
@@ -85,7 +87,7 @@ def require_lead(db: Session, engagement_id: int, user: User) -> EngagementMembe
     return membership
 
 
-def require_in_scope(db: Session, engagement_id: int, criterion_id: int) -> EngagementScope:
+def require_in_scope(db: Session, engagement_id: int, criterion_id: int, user: User | None = None) -> EngagementScope:
     scope = db.scalar(
         select(EngagementScope).where(
             EngagementScope.engagement_id == engagement_id,
@@ -93,11 +95,13 @@ def require_in_scope(db: Session, engagement_id: int, criterion_id: int) -> Enga
         )
     )
     if scope is None:
+        if user is not None:
+            persist_denied(user, "access_denied", "criterion", str(criterion_id), engagement_id, "outside_scope", db=db)
         raise HTTPException(status_code=422, detail="Criterion is outside the engagement scope")
     return scope
 
 
-def require_ai_consent(db: Session, engagement_id: int) -> AIConsent:
+def require_ai_consent(db: Session, engagement_id: int, user: User | None = None) -> AIConsent:
     consent = db.scalar(
         select(AIConsent)
         .where(AIConsent.engagement_id == engagement_id)
@@ -105,5 +109,7 @@ def require_ai_consent(db: Session, engagement_id: int) -> AIConsent:
         .limit(1)
     )
     if consent is None or consent.withdrawn:
+        if user is not None:
+            persist_denied(user, "chat_blocked", "ai_chat", engagement_id=engagement_id, reason_code="consent_missing", db=db)
         raise HTTPException(status_code=409, detail="AI consent not recorded")
     return consent

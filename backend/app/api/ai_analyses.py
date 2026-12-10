@@ -26,8 +26,8 @@ def create_analysis(
     user: User = Depends(get_current_user),
 ) -> AIAnalysis:
     get_membership(db, engagement_id, user)
-    require_ai_consent(db, engagement_id)
-    require_in_scope(db, engagement_id, payload.criterion_id)
+    require_ai_consent(db, engagement_id, user)
+    require_in_scope(db, engagement_id, payload.criterion_id, user)
     criterion = db.get(Criterion, payload.criterion_id)
     evidence_rows = list(
         db.scalars(

@@ -8,7 +8,7 @@ from app.database import get_db
 from app.deps import get_current_user, get_membership, require_in_scope, require_lead
 from app.models import AIConsent, Criterion, Engagement, EngagementMember, EngagementScope, Evidence, EvidencePage, User
 from app.schemas import AIConsentCreate, AIConsentOut, CriterionOut, EngagementCreate, EngagementCreateConfirmation, EngagementOut, EngagementPatch, EngagementScopeUpdate, EvidenceOut, MemberAdd, MemberDetailOut, MemberOut, MemberRolePatch, SanitisationApprovalRequest, SanitisationOut, SanitisationRejectRequest, SanitiseTextRequest, SanitiseTextResponse
-from app.services.audit import log
+from app.services.audit import log, persist_denied
 from app.services.evidence import redacted_image_file, save_upload
 from app.services.masking import DETECTOR_VERSION, sanitize_pan_candidates
 from app.services.engagement_progress import build_progress
@@ -39,8 +39,13 @@ def _evidence_out(item: Evidence, engagement_id: int) -> EvidenceOut:
     )
 
 def _get_evidence(db: Session, engagement_id: int, evidence_id: int, user: User) -> Evidence:
-    membership = get_membership(db, engagement_id, user)
+    try:
+        membership = get_membership(db, engagement_id, user)
+    except HTTPException:
+        persist_denied(user, "access_denied", "evidence", str(evidence_id), engagement_id, "not_member", db=db)
+        raise
     if membership.role not in {"assessor", "lead"}:
+        persist_denied(user, "access_denied", "evidence", str(evidence_id), engagement_id, "wrong_role", db=db)
         raise HTTPException(status_code=403, detail="Assessor or lead membership required")
     item = db.scalar(select(Evidence).options(selectinload(Evidence.pages).selectinload(EvidencePage.boxes), selectinload(Evidence.pages).selectinload(EvidencePage.detections)).where(Evidence.id == evidence_id, Evidence.engagement_id == engagement_id))
     if item is None: raise HTTPException(status_code=404, detail="Evidence not found")
@@ -190,7 +195,7 @@ def upload_evidence(engagement_id: int, file: UploadFile = File(...), criterion_
     if criterion_id is not None:
         if db.get(Criterion, criterion_id) is None: raise HTTPException(status_code=422, detail="Unknown criterion id")
         require_in_scope(db, engagement_id, criterion_id)
-    item = save_upload(file, file.content_type, engagement_id, user.id, criterion_id, db); log(db, user, "evidence_upload", "evidence", str(item.id), engagement_id=engagement_id, evidence_id=item.id, sha256=item.sha256, size_bytes=item.size_bytes, content_type=item.content_type, status=item.status, criterion_id=criterion_id); db.commit(); db.refresh(item); return _evidence_out(item, engagement_id)
+    item = save_upload(file, file.content_type, engagement_id, user.id, criterion_id, db); log(db, user, "sanitisation_result_produced", "evidence", str(item.id), engagement_id=engagement_id, evidence_id=item.id, status=item.status, manual_check_required=item.manual_check_required); log(db, user, "evidence_upload", "evidence", str(item.id), engagement_id=engagement_id, evidence_id=item.id, file_name=item.title, sha256=item.sha256, size_bytes=item.size_bytes, content_type=item.content_type, status=item.status, criterion_id=criterion_id); db.commit(); db.refresh(item); return _evidence_out(item, engagement_id)
 
 @router.get("/{engagement_id}/evidence", response_model=list[EvidenceOut])
 def list_evidence(engagement_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[EvidenceOut]:
@@ -210,20 +215,28 @@ def sanitisation(engagement_id: int, evidence_id: int, db: Session = Depends(get
 
 @router.post("/{engagement_id}/evidence/{evidence_id}/sanitisation/approve", response_model=SanitisationOut)
 def approve_sanitisation(engagement_id: int, evidence_id: int, payload: SanitisationApprovalRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, object]:
-    if user.role == "admin": raise HTTPException(status_code=403, detail="Administrators cannot decide sanitisation")
+    if user.role == "admin":
+        persist_denied(user, "access_denied", "evidence", str(evidence_id), engagement_id, "admin_forbidden", db=db)
+        raise HTTPException(status_code=403, detail="Administrators cannot decide sanitisation")
     item = _get_evidence(db, engagement_id, evidence_id, user)
-    if item.collected_by != user.id: raise HTTPException(status_code=403, detail="Only the evidence uploader can decide sanitisation")
+    if item.collected_by != user.id:
+        persist_denied(user, "access_denied", "evidence", str(item.id), engagement_id, "not_uploader", db=db)
+        raise HTTPException(status_code=403, detail="Only the evidence uploader can decide sanitisation")
     if item.manual_check_required and not payload.manual_check_confirmed: raise HTTPException(status_code=400, detail="manual_check_confirmed is required")
     if item.status != "SANITISATION_PENDING": raise HTTPException(status_code=409, detail="Evidence is not pending sanitisation")
     item.status = "SANITISATION_APPROVED"; item.sanitisation_decided_by = user.id; item.sanitisation_decided_at = datetime.now(UTC); item.sanitisation_comment = None; result = _sanitisation_result(item, engagement_id); log(db, user, "sanitisation_approve", "evidence", str(item.id), engagement_id=engagement_id, detection_counts=result["detection_counts"], manual_check_confirmed=payload.manual_check_confirmed); db.commit(); return result
 
 @router.post("/{engagement_id}/evidence/{evidence_id}/sanitisation/reject", response_model=SanitisationOut)
 def reject_sanitisation(engagement_id: int, evidence_id: int, payload: SanitisationRejectRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, object]:
-    if user.role == "admin": raise HTTPException(status_code=403, detail="Administrators cannot decide sanitisation")
+    if user.role == "admin":
+        persist_denied(user, "access_denied", "evidence", str(evidence_id), engagement_id, "admin_forbidden", db=db)
+        raise HTTPException(status_code=403, detail="Administrators cannot decide sanitisation")
     item = _get_evidence(db, engagement_id, evidence_id, user)
-    if item.collected_by != user.id: raise HTTPException(status_code=403, detail="Only the evidence uploader can decide sanitisation")
+    if item.collected_by != user.id:
+        persist_denied(user, "access_denied", "evidence", str(item.id), engagement_id, "not_uploader", db=db)
+        raise HTTPException(status_code=403, detail="Only the evidence uploader can decide sanitisation")
     if item.status != "SANITISATION_PENDING": raise HTTPException(status_code=409, detail="Evidence is not pending sanitisation")
-    item.status = "SANITISATION_REJECTED"; item.sanitisation_decided_by = user.id; item.sanitisation_decided_at = datetime.now(UTC); item.sanitisation_comment = payload.comment; result = _sanitisation_result(item, engagement_id); log(db, user, "sanitisation_reject", "evidence", str(item.id), engagement_id=engagement_id, detection_counts=result["detection_counts"], comment=payload.comment); db.commit(); return result
+    item.status = "SANITISATION_REJECTED"; item.sanitisation_decided_by = user.id; item.sanitisation_decided_at = datetime.now(UTC); item.sanitisation_comment = payload.comment; result = _sanitisation_result(item, engagement_id); log(db, user, "sanitisation_reject", "evidence", str(item.id), engagement_id=engagement_id, detection_counts=result["detection_counts"], reason_code="reviewer_rejected", reason_length=len(payload.comment)); db.commit(); return result
 
 @router.get("/{engagement_id}/evidence/{evidence_id}/sanitised-image")
 def redacted_image(engagement_id: int, evidence_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> FileResponse:
@@ -234,7 +247,11 @@ def redacted_image(engagement_id: int, evidence_id: int, db: Session = Depends(g
 
 @router.get("/{engagement_id}/evidence/{evidence_id}/original")
 def original_evidence(engagement_id: int, evidence_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> FileResponse:
-    require_lead(db, engagement_id, user)
+    try:
+        require_lead(db, engagement_id, user)
+    except HTTPException:
+        persist_denied(user, "access_denied", "evidence", str(evidence_id), engagement_id, "lead_required", db=db)
+        raise
     item = db.scalar(select(Evidence).where(Evidence.id == evidence_id, Evidence.engagement_id == engagement_id))
     if item is None: raise HTTPException(status_code=404, detail="Evidence not found")
     if not item.storage_path: raise HTTPException(status_code=404, detail="Original evidence not available")
@@ -246,7 +263,11 @@ def original_evidence(engagement_id: int, evidence_id: int, db: Session = Depend
 
 @router.delete("/{engagement_id}/evidence/{evidence_id}/original", status_code=204)
 def delete_original_evidence(engagement_id: int, evidence_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> None:
-    require_lead(db, engagement_id, user)
+    try:
+        require_lead(db, engagement_id, user)
+    except HTTPException:
+        persist_denied(user, "access_denied", "evidence", str(evidence_id), engagement_id, "lead_required", db=db)
+        raise
     item = db.scalar(select(Evidence).where(Evidence.id == evidence_id, Evidence.engagement_id == engagement_id))
     if item is None: raise HTTPException(status_code=404, detail="Evidence not found")
     if item.status != "SANITISATION_APPROVED": raise HTTPException(status_code=409, detail="Original evidence can only be deleted after sanitisation approval")

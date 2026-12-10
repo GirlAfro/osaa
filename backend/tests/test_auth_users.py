@@ -7,7 +7,7 @@ from app.security import create_access_token
 from conftest import TEST_PASSWORD, login_headers
 
 
-def test_correct_login_returns_token_and_logs_login(
+def test_correct_login_returns_token_and_logs_login_success(
     client: TestClient,
     db_session: Session,
     demo_users: dict[str, User],
@@ -20,7 +20,7 @@ def test_correct_login_returns_token_and_logs_login(
     assert response.status_code == 200
     assert response.json()["token_type"] == "bearer"
     assert response.json()["access_token"]
-    audit_entry = db_session.scalar(select(AuditLog).where(AuditLog.action == "login"))
+    audit_entry = db_session.scalar(select(AuditLog).where(AuditLog.action == "login_success"))
     assert audit_entry is not None
     assert audit_entry.user_id == demo_users["assessor"].id
 

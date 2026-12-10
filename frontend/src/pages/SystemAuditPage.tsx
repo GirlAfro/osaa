@@ -7,7 +7,7 @@ export function SystemAuditPage() {
       <div className="breadcrumb">System audit</div>
       <div className="page-header">
         <h1>System audit</h1>
-        <p>Administrative activity outside engagement data</p>
+        <p>Activity of all users: sign-ins and actions in the system.</p>
       </div>
       <AuditPanel />
     </Layout>

@@ -181,6 +181,7 @@ def create_finding(
     if chat_message is not None:
         details["source_chat_message_id"] = chat_message.id
     log(db, user, "finding_created", "finding", str(finding.id), **details)
+    log(db, user, "workpaper_created", "finding", str(finding.id), **details)
     return finding
 
 
@@ -253,6 +254,7 @@ def edit_finding(
             db.add(FindingEvidence(finding_id=finding.id, evidence_id=evidence_id))
     _save_version(db, finding, user.id, linked_ids, next_procedures, next_notes, next_justification)
     log(db, user, "finding_edited", "finding", str(finding.id), engagement_id=finding.engagement_id, finding_id=finding.id, pan_masked_count=pan_count)
+    log(db, user, "workpaper_saved", "finding", str(finding.id), engagement_id=finding.engagement_id, finding_id=finding.id, pan_masked_count=pan_count)
     return finding
 
 

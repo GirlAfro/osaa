@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -24,6 +24,7 @@ def as_utc(value: datetime | None) -> datetime | None:
 
 @router.post("/login", response_model=Token)
 def login(
+    request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),
 ) -> Token:
@@ -47,6 +48,8 @@ def login(
         )
     locked_until = as_utc(user.locked_until)
     if locked_until is not None and locked_until > now:
+        log(db, user, "login_failed", "user", str(user.id), request=request, outcome="DENIED", reason_code="locked")
+        db.commit()
         raise HTTPException(status_code=401, detail="Account is locked. Try again later.")
     if locked_until is not None and locked_until <= now:
         user.locked_until = None
@@ -55,10 +58,10 @@ def login(
     if not verify_password(form_data.password, user.password_hash):
         user.failed_login_attempts = max(user.failed_login_attempts, user.failed_login_count) + 1
         user.failed_login_count = user.failed_login_attempts
-        log(db, user, "login_failed", "user", str(user.id))
+        log(db, user, "login_failed", "user", str(user.id), request=request, outcome="DENIED")
         if user.failed_login_attempts >= settings.max_failed_logins:
             user.locked_until = now + timedelta(minutes=settings.lockout_minutes)
-            log(db, user, "account_locked", "user", str(user.id), failed_attempts=user.failed_login_attempts)
+            log(db, user, "account_locked", "user", str(user.id), request=request, failed_attempts=user.failed_login_attempts)
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -74,8 +77,7 @@ def login(
     if password_changed_at is not None and password_changed_at < now - timedelta(days=settings.password_max_age_days):
         user.must_change_password = True
     token = create_access_token(user.id, user.token_version, now=now)
-    log(db, user, "login_success", "user", str(user.id))
-    log(db, user, "login", "user", str(user.id))
+    log(db, user, "login_success", "user", str(user.id), request=request)
     db.commit()
     return Token(access_token=token, must_change_password=user.must_change_password)
 

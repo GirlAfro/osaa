@@ -40,7 +40,8 @@ def replace_assignments(
     db.execute(delete(EngagementAssignment).where(EngagementAssignment.engagement_id == engagement_id))
     for item in payload:
         db.add(EngagementAssignment(engagement_id=engagement_id, assigned_by=user.id, **item.model_dump()))
-    log(db, user, "assignments_replaced", "engagement", str(engagement_id), engagement_id=engagement_id)
+    log(db, user, "assignments_replaced", "engagement", str(engagement_id), engagement_id=engagement_id, criterion_count=len(payload))
+    log(db, user, "assignments_changed", "engagement", str(engagement_id), engagement_id=engagement_id, criterion_count=len(payload))
     db.commit()
     return list_assignments(engagement_id, db, user)
 
