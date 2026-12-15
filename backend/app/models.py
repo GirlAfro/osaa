@@ -57,7 +57,7 @@ class User(Base):
     collected_evidence: Mapped[list["Evidence"]] = relationship(
         back_populates="collector", foreign_keys="Evidence.collected_by"
     )
-    decided_evidence: Mapped[list["Evidence"]] = relationship(
+    sanitisation_decisions: Mapped[list["Evidence"]] = relationship(
         back_populates="sanitisation_decider", foreign_keys="Evidence.sanitisation_decided_by"
     )
     uploaded_attachments: Mapped[list["Attachment"]] = relationship(
@@ -330,14 +330,16 @@ class Evidence(Base):
     sanitisation_decided_by: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
     )
-    sanitisation_decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sanitisation_decided_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     sanitisation_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     engagement: Mapped[Engagement] = relationship(back_populates="evidence")
     criterion: Mapped[Criterion | None] = relationship(back_populates="evidence")
     collector: Mapped[User] = relationship(back_populates="collected_evidence", foreign_keys=[collected_by])
     sanitisation_decider: Mapped[User | None] = relationship(
-        back_populates="decided_evidence", foreign_keys=[sanitisation_decided_by]
+        back_populates="sanitisation_decisions", foreign_keys=[sanitisation_decided_by]
     )
     attachments: Mapped[list["Attachment"]] = relationship(
         back_populates="evidence", cascade="all, delete-orphan"

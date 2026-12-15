@@ -112,7 +112,37 @@ def test_report_evidence_references_use_stored_hash_and_no_text(client, db_sessi
     assert reference["title"] == evidence.title
     assert reference["original_sha256"] == evidence.sha256
     assert reference["sanitised_sha256"] is None
+    assert reference["sanitisation_approved_by"] is None
+    assert reference["sanitisation_approved_at"] is None
     assert "SECRET EVIDENCE BODY" not in str(report)
+
+
+def test_report_evidence_reference_keeps_sanitisation_decision_metadata(client, db_session) -> None:
+    # FR-22: the evidence register retains the durable sanitisation decision.
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    finding = add_approved_finding(client, db_session, lead, engagement_id, criterion.id, "approved")
+    decided_at = datetime.now(UTC)
+    evidence = Evidence(
+        engagement_id=engagement_id,
+        criterion_id=criterion.id,
+        sha256="b" * 64,
+        title="Evidence title",
+        type="document",
+        collected_at=decided_at,
+        collected_by=lead.id,
+        status="SANITISATION_APPROVED",
+        sanitisation_decided_by=lead.id,
+        sanitisation_decided_at=decided_at,
+    )
+    db_session.add(evidence)
+    db_session.commit()
+    db_session.add(FindingEvidence(finding_id=finding.id, evidence_id=evidence.id))
+    db_session.commit()
+
+    reference = report_json(client, engagement_id, lead)["evidence_register"][0]
+
+    assert reference["sanitisation_approved_by"] == {"id": lead.id, "name": lead.full_name}
+    assert reference["sanitisation_approved_at"] == decided_at.isoformat()
 
 
 def test_report_discloses_approved_ai_finding_source(client, db_session) -> None:

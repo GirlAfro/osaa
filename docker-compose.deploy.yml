@@ -1,0 +1,80 @@
+name: osaa-demo
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${OSAA_DEPLOY_POSTGRES_DB:?Set OSAA_DEPLOY_POSTGRES_DB in .env.deploy}
+      POSTGRES_USER: ${OSAA_DEPLOY_POSTGRES_USER:?Set OSAA_DEPLOY_POSTGRES_USER in .env.deploy}
+      POSTGRES_PASSWORD: ${OSAA_DEPLOY_POSTGRES_PASSWORD:?Set OSAA_DEPLOY_POSTGRES_PASSWORD in .env.deploy}
+    volumes:
+      - osaa_demo_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    networks:
+      - database
+
+  migrate:
+    build: ./backend
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${OSAA_DEPLOY_DATABASE_URL:?Set OSAA_DEPLOY_DATABASE_URL in .env.deploy}
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - database
+
+  backend:
+    build: ./backend
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${OSAA_DEPLOY_DATABASE_URL:?Set OSAA_DEPLOY_DATABASE_URL in .env.deploy}
+      JWT_SECRET: ${OSAA_DEPLOY_JWT_SECRET:?Set OSAA_DEPLOY_JWT_SECRET in .env.deploy}
+      CORS_ORIGINS: ${OSAA_DEPLOY_CORS_ORIGINS:?Set OSAA_DEPLOY_CORS_ORIGINS in .env.deploy}
+      UPLOAD_DIR: ${OSAA_DEPLOY_UPLOAD_DIR:-/app/data/uploads}
+      AI_PROVIDER: ${OSAA_DEPLOY_AI_PROVIDER:-mock}
+      AI_BASE_URL: ${OSAA_DEPLOY_AI_BASE_URL:-}
+      AI_MODEL: ${OSAA_DEPLOY_AI_MODEL:-}
+      AI_API_KEY: ${OSAA_DEPLOY_AI_API_KEY:-}
+      AI_TIMEOUT_SECONDS: ${OSAA_DEPLOY_AI_TIMEOUT_SECONDS:-120}
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    volumes:
+      - osaa_demo_uploads:/app/data/uploads
+    networks:
+      - application
+      - database
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8080:80"
+    restart: unless-stopped
+    networks:
+      - application
+
+volumes:
+  osaa_demo_postgres_data:
+    name: osaa_demo_postgres_data
+  osaa_demo_uploads:
+    name: osaa_demo_uploads
+
+networks:
+  application:
+    name: osaa_demo_application
+  database:
+    name: osaa_demo_database
+    internal: true

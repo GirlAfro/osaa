@@ -1,9 +1,17 @@
+import sys
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+_TESTING = "pytest" in sys.modules
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=None if _TESTING else ".env",
+        extra="ignore",
+    )
 
     database_url: str = "sqlite:///./osaa_dev.db"
     jwt_secret: str = ""
@@ -28,4 +36,15 @@ class Settings(BaseSettings):
     ai_timeout_seconds: int = Field(default=120, ge=1)
 
 
-settings = Settings()
+if _TESTING:
+    settings = Settings(
+        _env_file=None,
+        database_url="sqlite://",
+        jwt_secret="test-only-signing-key-not-for-production",
+        ai_provider="mock",
+        ai_base_url="",
+        ai_model="",
+        ai_api_key="",
+    )
+else:
+    settings = Settings()

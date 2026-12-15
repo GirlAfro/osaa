@@ -607,10 +607,10 @@ class SanitisationOut(ResponseModel):
     redacted_image_link: str | None
     collected_by: int
     collected_by_name: str
-    sanitisation_decided_by: int | None
-    sanitisation_decided_by_name: str | None
-    sanitisation_decided_at: datetime | None
-    sanitisation_comment: str | None
+    sanitisation_decided_by: int | None = None
+    sanitisation_decided_by_name: str | None = None
+    sanitisation_decided_at: datetime | None = None
+    sanitisation_comment: str | None = None
 
 
 class AuditLogOut(ResponseModel):

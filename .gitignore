@@ -118,6 +118,7 @@ ipython_config.py
 .pdm-python
 .pdm-build/
 .env
+.env.deploy
 node_modules/
 frontend/dist/
 data/
@@ -227,6 +228,10 @@ __marimo__/
 Microsoft/
 
 backups/
+
+*.dump
+*.backup
+*.bak
 
 uploads/
 backend/uploads/

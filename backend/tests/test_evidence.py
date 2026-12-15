@@ -5,9 +5,12 @@ from pathlib import Path
 
 import pytest
 from pypdf import PdfReader, PdfWriter
+from sqlalchemy.orm import Session
 from app.config import settings
+from app.models import EngagementMember, Evidence, User
 from app.services import evidence as evidence_service
-from conftest import login_headers
+from app.security import hash_password
+from conftest import TEST_PASSWORD, login_headers
 
 TEST_DATA = Path(__file__).parents[2] / "test-data"
 
@@ -261,3 +264,247 @@ def test_low_ocr_confidence_requires_manual_check(client, demo_users, lead_asses
     assert response.status_code == 201
     assert response.json()["pages"][0]["ocr_confidence"] == 42.0
     assert response.json()["manual_check_required"] is True
+
+
+def test_sanitisation_approval_metadata_survives_later_request(client, db_session, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
+    headers = login_headers(client, lead_assessor.email)
+    upload_response = upload(
+        client,
+        engagement_id,
+        headers,
+        "screenshot.png",
+        "image/png",
+        (TEST_DATA / "screenshot.png").read_bytes(),
+    )
+    evidence_id = upload_response.json()["id"]
+    approval = client.post(
+        f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve",
+        headers=headers,
+        json={},
+    )
+    later_request = client.get(
+        f"/api/engagements/{engagement_id}/evidence/{evidence_id}", headers=headers
+    )
+
+    assert approval.status_code == 200
+    assert later_request.status_code == 200
+    body = later_request.json()
+    assert body["status"] == "SANITISATION_APPROVED"
+    with Session(bind=db_session.get_bind()) as fresh_session:
+        evidence = fresh_session.get(Evidence, evidence_id)
+        assert evidence is not None
+        assert evidence.sanitisation_decided_by == lead_assessor.id
+        assert evidence.sanitisation_decided_at is not None
+        assert evidence.sanitisation_comment is None
+
+
+def test_sanitisation_rejection_comment_survives_later_request(client, db_session, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
+    headers = login_headers(client, lead_assessor.email)
+    upload_response = upload(
+        client,
+        engagement_id,
+        headers,
+        "screenshot.png",
+        "image/png",
+        (TEST_DATA / "screenshot.png").read_bytes(),
+    )
+    evidence_id = upload_response.json()["id"]
+    rejection = client.post(
+        f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/reject",
+        headers=headers,
+        json={"comment": "Review required"},
+    )
+    later_request = client.get(
+        f"/api/engagements/{engagement_id}/evidence/{evidence_id}", headers=headers
+    )
+
+    assert rejection.status_code == 200
+    assert later_request.status_code == 200
+    body = later_request.json()
+    assert body["status"] == "SANITISATION_REJECTED"
+    with Session(bind=db_session.get_bind()) as fresh_session:
+        evidence = fresh_session.get(Evidence, evidence_id)
+        assert evidence is not None
+        assert evidence.sanitisation_decided_by == lead_assessor.id
+        assert evidence.sanitisation_decided_at is not None
+        assert evidence.sanitisation_comment == "Review required"
+
+
+def test_pending_evidence_has_null_decision_metadata(client, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
+    response = upload(
+        client,
+        engagement_id,
+        login_headers(client, lead_assessor.email),
+        "screenshot.png",
+        "image/png",
+        (TEST_DATA / "screenshot.png").read_bytes(),
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["status"] == "SANITISATION_PENDING"
+    assert body["sanitisation_decided_by"] is None
+    assert body["sanitisation_decided_at"] is None
+    assert body["sanitisation_comment"] is None
+
+
+def test_assessor_can_approve_own_upload(client, db_session, demo_users, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
+    assessor = demo_users["assessor"]
+    db_session.add(EngagementMember(engagement_id=engagement_id, user_id=assessor.id, role="assessor"))
+    db_session.commit()
+    headers = login_headers(client, assessor.email)
+    evidence_id = upload(
+        client,
+        engagement_id,
+        headers,
+        "screenshot.png",
+        "image/png",
+        (TEST_DATA / "screenshot.png").read_bytes(),
+    ).json()["id"]
+
+    response = client.post(
+        f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve",
+        headers=headers,
+        json={},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "SANITISATION_APPROVED"
+
+
+def test_another_assessor_cannot_approve_upload(client, db_session, demo_users, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
+    uploader = demo_users["assessor"]
+    other = User(
+        email="second.assessor@example.test",
+        full_name="Second Assessor",
+        password_hash=hash_password(TEST_PASSWORD),
+        role="assessor",
+    )
+    db_session.add_all(
+        [
+            EngagementMember(engagement_id=engagement_id, user_id=uploader.id, role="assessor"),
+            other,
+        ]
+    )
+    db_session.commit()
+    db_session.add(EngagementMember(engagement_id=engagement_id, user_id=other.id, role="assessor"))
+    db_session.commit()
+    evidence_id = upload(
+        client,
+        engagement_id,
+        login_headers(client, uploader.email),
+        "screenshot.png",
+        "image/png",
+        (TEST_DATA / "screenshot.png").read_bytes(),
+    ).json()["id"]
+
+    response = client.post(
+        f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve",
+        headers=login_headers(client, other.email),
+        json={},
+    )
+
+    assert response.status_code == 403
+
+
+def test_another_assessor_cannot_reject_upload(client, db_session, demo_users, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
+    uploader = demo_users["assessor"]
+    other = User(
+        email="third.assessor@example.test",
+        full_name="Third Assessor",
+        password_hash=hash_password(TEST_PASSWORD),
+        role="assessor",
+    )
+    db_session.add_all(
+        [
+            EngagementMember(engagement_id=engagement_id, user_id=uploader.id, role="assessor"),
+            other,
+        ]
+    )
+    db_session.commit()
+    db_session.add(EngagementMember(engagement_id=engagement_id, user_id=other.id, role="assessor"))
+    db_session.commit()
+    evidence_id = upload(
+        client,
+        engagement_id,
+        login_headers(client, uploader.email),
+        "screenshot.png",
+        "image/png",
+        (TEST_DATA / "screenshot.png").read_bytes(),
+    ).json()["id"]
+
+    response = client.post(
+        f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/reject",
+        headers=login_headers(client, other.email),
+        json={"comment": "Review required"},
+    )
+
+    assert response.status_code == 403
+
+
+def test_different_lead_cannot_override_uploader_ownership(client, db_session, demo_users, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
+    uploader = demo_users["assessor"]
+    db_session.add(EngagementMember(engagement_id=engagement_id, user_id=uploader.id, role="assessor"))
+    db_session.commit()
+    evidence_id = upload(
+        client,
+        engagement_id,
+        login_headers(client, uploader.email),
+        "screenshot.png",
+        "image/png",
+        (TEST_DATA / "screenshot.png").read_bytes(),
+    ).json()["id"]
+
+    response = client.post(
+        f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve",
+        headers=login_headers(client, lead_assessor.email),
+        json={},
+    )
+
+    assert response.status_code == 403
+
+
+def test_original_deletion_preserves_decision_metadata(client, db_session, lead_assessor) -> None:
+    engagement_id = create_engagement(client, lead_assessor)
+    headers = login_headers(client, lead_assessor.email)
+    evidence_id = upload(
+        client,
+        engagement_id,
+        headers,
+        "screenshot.png",
+        "image/png",
+        (TEST_DATA / "screenshot.png").read_bytes(),
+    ).json()["id"]
+    approval = client.post(
+        f"/api/engagements/{engagement_id}/evidence/{evidence_id}/sanitisation/approve",
+        headers=headers,
+        json={},
+    )
+    deletion = client.delete(
+        f"/api/engagements/{engagement_id}/evidence/{evidence_id}/original",
+        headers=headers,
+    )
+
+    assert approval.status_code == 200
+    assert deletion.status_code == 204
+    with Session(bind=db_session.get_bind()) as fresh_session:
+        evidence = fresh_session.get(Evidence, evidence_id)
+        assert evidence is not None
+        assert evidence.status == "SANITISATION_APPROVED"
+        assert evidence.sanitisation_decided_by == lead_assessor.id
+        assert evidence.sanitisation_decided_at is not None
+        assert evidence.sanitisation_comment is None
+        assert evidence.storage_path is None
+
+
+def test_supported_evidence_statuses_fit_mapped_column_capacity() -> None:
+    statuses = ("UPLOADED", "SANITISATION_PENDING", "SANITISATION_APPROVED", "SANITISATION_REJECTED", "FAILED")
+
+    assert all(len(status) <= Evidence.__table__.c.status.type.length for status in statuses)
