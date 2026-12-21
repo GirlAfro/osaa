@@ -15,6 +15,19 @@ from app.services.masking import sanitize_pan_candidates
 
 EDITABLE_STATUSES = {"DRAFT", "RETURNED"}
 ASSESSOR_ROLES = {"assessor", "lead"}
+FINDING_STATUS_PRIORITY = {"DRAFT": 1, "RETURNED": 2, "SUBMITTED": 3, "APPROVED": 4}
+
+
+def select_current_finding(findings: list[Finding]) -> Finding | None:
+    return max(
+        findings,
+        key=lambda item: (
+            FINDING_STATUS_PRIORITY.get(item.status, 0),
+            item.updated_at,
+            item.id,
+        ),
+        default=None,
+    )
 
 
 def _assessor_membership(db: Session, engagement_id: int, user: User):
@@ -131,10 +144,18 @@ def create_finding(
     _check_assignment(db, engagement_id, criterion_id, user, membership)
     require_in_scope(db, engagement_id, criterion_id)
     chat_message, chat_draft = _chat_draft(db, user, engagement_id, criterion_id, source_chat_message_id)
+    if db.scalar(
+        select(Finding.id).where(
+            Finding.engagement_id == engagement_id,
+            Finding.criterion_id == criterion_id,
+        )
+    ) is not None:
+        raise HTTPException(status_code=409, detail="A workpaper already exists for this criterion")
     if chat_draft is not None:
         result = result or chat_draft.suggested_result
         procedures = procedures if procedures is not None else [procedure.model_dump() for procedure in chat_draft.procedures]
         justification = justification if justification is not None else chat_draft.justification
+        narrative = narrative if narrative is not None else chat_draft.narrative
     narrative = narrative or ""
     text_source = "MANUAL"
     if source_analysis_id is not None:
@@ -156,7 +177,10 @@ def create_finding(
     if procedures is not None:
         _procedure_evidence_ids(db, engagement_id, procedures)
     if chat_draft is not None:
-        text_source = "AI_SUGGESTION" if _draft_matches(chat_draft, result, procedures, justification) else "AI_SUGGESTION_EDITED"
+        text_source = "AI_SUGGESTION" if (
+            _draft_matches(chat_draft, result, procedures, justification)
+            and narrative.strip() == chat_draft.narrative.strip()
+        ) else "AI_SUGGESTION_EDITED"
     narrative, pan_count = _masked(narrative)
     now = datetime.now(UTC)
     finding = Finding(
@@ -206,11 +230,15 @@ def edit_finding(
     procedures: object = _UNSET,
     notes: object = _UNSET,
     justification: object = _UNSET,
+    source_chat_message_id: int | None = None,
 ) -> Finding:
     membership = _assessor_membership(db, finding.engagement_id, user)
     _check_assignment(db, finding.engagement_id, finding.criterion_id, user, membership)
     if finding.status not in EDITABLE_STATUSES:
         raise HTTPException(status_code=409, detail="Finding cannot be edited in its current status")
+    _, draft = _chat_draft(db, user, finding.engagement_id, finding.criterion_id, source_chat_message_id)
+    if draft is not None:
+        require_in_scope(db, finding.engagement_id, finding.criterion_id)
     current_version = _latest_version(db, finding.id)
     current_procedures = current_version.procedures if current_version else None
     current_notes = current_version.notes if current_version else None
@@ -242,6 +270,20 @@ def edit_finding(
             finding.text_source = "AI_SUGGESTION_EDITED"
     elif finding.text_source == "AI_SUGGESTION" and changed:
         finding.text_source = "AI_SUGGESTION_EDITED"
+    if draft is not None:
+        # FR-30: replace the current source, retaining previous references in the audit trail.
+        log(db, user, "workpaper_draft_applied", "finding", str(finding.id),
+            engagement_id=finding.engagement_id, finding_id=finding.id,
+            version=finding.current_version + 1, source_chat_message_id=source_chat_message_id,
+            previous_analysis_id=finding.source_analysis_id,
+            previous_chat_message_id=finding.source_chat_message_id)
+        finding.source_analysis_id = None
+        finding.source_chat_message_id = source_chat_message_id
+        unchanged = (
+            _draft_matches(draft, next_result, next_procedures, next_justification)
+            and finding.narrative.strip() == draft.narrative.strip()
+        )
+        finding.text_source = "AI_SUGGESTION" if unchanged else "AI_SUGGESTION_EDITED"
     if finding.status == "RETURNED":
         finding.status = "DRAFT"
     finding.current_version += 1

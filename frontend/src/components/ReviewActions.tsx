@@ -17,6 +17,7 @@ type Props = {
   lead: boolean;
   assignmentAssessorId?: number;
   onChanged: () => Promise<void>;
+  reviewMode?: boolean;
 };
 export function ReviewActions({
   engagementId,
@@ -26,6 +27,7 @@ export function ReviewActions({
   lead,
   assignmentAssessorId,
   onChanged,
+  reviewMode = false,
 }: Props) {
   const [comment, setComment] = useState("");
   const [error, setError] = useState("");
@@ -33,6 +35,7 @@ export function ReviewActions({
   const canSubmit = finding.created_by === userId || assignmentAssessorId === userId || lead;
   const cannotApprove =
     finding.created_by === userId || versions.some((version) => version.changed_by === userId);
+  if (reviewMode && finding.status !== "SUBMITTED") return null;
   async function run(action: () => Promise<unknown>, needsComment = false) {
     if (needsComment && !comment.trim()) {
       setError("A comment is required.");
@@ -54,7 +57,7 @@ export function ReviewActions({
     <section className="review-box">
       <h3>Review workflow</h3>
       {error && <div className="alert alert-danger">{error}</div>}
-      {finding.status === "DRAFT" && canSubmit && (
+      {!reviewMode && finding.status === "DRAFT" && canSubmit && (
         <button
           className="btn btn-primary"
           disabled={busy}
@@ -66,6 +69,11 @@ export function ReviewActions({
       )}
       {lead && finding.status === "SUBMITTED" && (
         <>
+          {cannotApprove && (
+            <p className="review-note">
+              You cannot approve this workpaper because you authored or edited it.
+            </p>
+          )}
           <button
             className="btn btn-primary"
             disabled={busy || cannotApprove}
@@ -90,7 +98,7 @@ export function ReviewActions({
           </button>
         </>
       )}
-      {lead && finding.status === "APPROVED" && (
+      {!reviewMode && lead && finding.status === "APPROVED" && (
         <>
           <input
             className="review-comment"

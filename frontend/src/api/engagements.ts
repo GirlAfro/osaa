@@ -1,5 +1,11 @@
 import { apiRequest } from "./client";
 
+export function hasAssessmentActivity(progress?: EngagementProgress | null) {
+  return progress?.steps.some((step) =>
+    (step.key === "scope" || step.key === "evidence") && step.state === "done"
+  ) ?? false;
+}
+
 export type Engagement = {
   id: number;
   client_name: string;

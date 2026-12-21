@@ -1,8 +1,9 @@
+import json
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from app.models import AIAnalysis, Criterion, EngagementScope, Evidence, Finding
+from app.models import AIAnalysis, AIChatMessage, Criterion, EngagementScope, Evidence, Finding, FindingVersion
 from app.security import hash_password
 from conftest import TEST_PASSWORD, login_headers
 
@@ -189,11 +190,17 @@ def test_editing_returned_finding_returns_it_to_draft(client, db_session) -> Non
 
 
 def test_submit_requires_result_narrative_and_evidence(client, db_session) -> None:
-    # FR-31: normal findings require result, narrative, and approved evidence.
+    # FR-28: isolate each invalid submission from the previous draft.
     lead, engagement_id, criterion = make_finding_context(client, db_session)
     headers = login_headers(client, lead.email)
-    for patch in ({}, {"result": "IN_PLACE"}, {"narrative": "Narrative"}):
-        finding = create_finding(client, lead, engagement_id, criterion.id).json()
+    for patch in ({}, {"result": "IN_PLACE"}, {"narrative": "Narrative"},
+                  {"result": "IN_PLACE", "narrative": "Missing evidence"}):
+        if patch:
+            criterion = make_criterion(db_session, "-".join(patch))
+            add_scope(db_session, engagement_id, criterion.id, lead.id)
+        created = create_finding(client, lead, engagement_id, criterion.id)
+        assert created.status_code == 201
+        finding = created.json()
         path = f"/api/engagements/{engagement_id}/findings/{finding['id']}"
         if patch:
             assert client.patch(path, headers=headers, json=patch).status_code == 200
@@ -248,3 +255,345 @@ def test_findings_have_no_delete_or_client_timestamp_routes(client, db_session) 
         headers=login_headers(client, lead.email),
     )
     assert delete_response.status_code == 405
+
+
+def test_duplicate_workpaper_creation_is_rejected_without_replacing_existing(client, db_session):
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    first = create_finding(client, lead, engagement_id, criterion.id)
+    second = create_finding(client, lead, engagement_id, criterion.id)
+    assert first.status_code == 201
+    assert second.status_code == 409
+    assert db_session.query(Finding).filter_by(engagement_id=engagement_id, criterion_id=criterion.id).count() == 1
+
+
+def test_assessor_and_lead_retrieve_the_same_current_finding(client, db_session):
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    assessor = make_user(db_session, "findings.retrieval.assessor@example.test", "assessor")
+    lead_headers = login_headers(client, lead.email)
+    assert client.post(
+        f"/api/engagements/{engagement_id}/members",
+        headers=lead_headers,
+        json={"user_id": assessor.id, "role": "assessor"},
+    ).status_code == 201
+    assert client.put(
+        f"/api/engagements/{engagement_id}/assignments",
+        headers=lead_headers,
+        json=[{"criterion_id": criterion.id, "assessor_user_id": assessor.id}],
+    ).status_code == 200
+    created = client.post(
+        f"/api/engagements/{engagement_id}/findings",
+        headers=login_headers(client, assessor.email),
+        json={"criterion_id": criterion.id, "result": "NOT_TESTED", "narrative": "Assessor narrative"},
+    )
+    assert created.status_code == 201
+    assessor_item = client.get(
+        f"/api/engagements/{engagement_id}/findings", headers=login_headers(client, assessor.email)
+    ).json()[0]
+    lead_item = client.get(f"/api/engagements/{engagement_id}/findings", headers=lead_headers).json()[0]
+    my_workpaper = client.get(
+        f"/api/engagements/{engagement_id}/my-workpapers", headers=login_headers(client, assessor.email)
+    ).json()[0]
+    assert (assessor_item["id"], assessor_item["current_version"]) == (lead_item["id"], lead_item["current_version"])
+    assert my_workpaper["status"] == assessor_item["status"]
+
+
+def test_chat_draft_narrative_fallback_and_explicit_edit_are_persisted(client, db_session):
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    draft = AIChatMessage(
+        engagement_id=engagement_id,
+        user_id=lead.id,
+        criterion_id=criterion.id,
+        role="assistant",
+        mode="draft_workpaper",
+        content=json.dumps({
+            "procedures": [],
+            "narrative": "AI narrative",
+            "suggested_result": "NOT_TESTED",
+            "justification": "",
+            "gaps": [],
+        }),
+        status="OK",
+        prompt_version="test",
+        model="mock",
+    )
+    db_session.add(draft)
+    db_session.commit()
+    path = f"/api/engagements/{engagement_id}/findings"
+    fallback = client.post(path, headers=login_headers(client, lead.email), json={
+        "criterion_id": criterion.id,
+        "source_chat_message_id": draft.id,
+    })
+    assert fallback.status_code == 201
+    assert fallback.json()["narrative"] == "AI narrative"
+    assert fallback.json()["text_source"] == "AI_SUGGESTION"
+    edited = client.patch(
+        f"{path}/{fallback.json()['id']}",
+        headers=login_headers(client, lead.email),
+        json={"narrative": "Assessor edit"},
+    )
+    assert edited.status_code == 200
+    assert edited.json()["narrative"] == "Assessor edit"
+    assert edited.json()["text_source"] == "AI_SUGGESTION_EDITED"
+
+
+def test_complete_workpaper_fields_and_procedure_evidence_are_versioned(client, db_session):
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    evidence = Evidence(
+        engagement_id=engagement_id,
+        criterion_id=criterion.id,
+        type="document",
+        title="Approved evidence",
+        collected_at=datetime.now(UTC),
+        collected_by=lead.id,
+        status="SANITISATION_APPROVED",
+    )
+    db_session.add(evidence)
+    db_session.commit()
+    finding = create_finding(client, lead, engagement_id, criterion.id).json()
+    path = f"/api/engagements/{engagement_id}/findings/{finding['id']}"
+    response = client.patch(path, headers=login_headers(client, lead.email), json={
+        "result": "NOT_TESTED",
+        "narrative": "Narrative",
+        "notes": "Notes",
+        "justification": "Justification",
+        "procedures": [{"procedure_ref": "1.1", "response": "Checked", "evidence_ids": [evidence.id]}],
+        "evidence_ids": [evidence.id],
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["result"], body["narrative"], body["notes"], body["justification"]) == (
+        "NOT_TESTED", "Narrative", "Notes", "Justification"
+    )
+    assert body["evidence_ids"] == [evidence.id]
+    assert body["procedures"][0]["evidence_ids"] == [evidence.id]
+    versions = client.get(f"{path}/versions", headers=login_headers(client, lead.email)).json()
+    assert versions[-1]["narrative"] == "Narrative"
+    assert versions[-1]["notes"] == "Notes"
+
+
+def test_returned_workpaper_can_be_revised_and_resubmitted(client, db_session):
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    finding = create_finding(client, lead, engagement_id, criterion.id).json()
+    path = f"/api/engagements/{engagement_id}/findings/{finding['id']}"
+    headers = login_headers(client, lead.email)
+    assert client.patch(path, headers=headers, json={"result": "NOT_TESTED", "narrative": "Initial"}).status_code == 200
+    assert client.post(f"{path}/submit", headers=headers).status_code == 200
+    assert client.post(f"{path}/return", headers=headers, json={"comment": "Revise"}).status_code == 200
+    revised = client.patch(path, headers=headers, json={"narrative": "Revised"})
+    assert revised.status_code == 200 and revised.json()["status"] == "DRAFT"
+    submitted = client.post(f"{path}/submit", headers=headers)
+    assert submitted.status_code == 200 and submitted.json()["status"] == "SUBMITTED"
+
+
+def test_submission_targets_requested_duplicate_id_and_preserves_history(client, db_session):
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    first = create_finding(client, lead, engagement_id, criterion.id).json()
+    second = Finding(
+        engagement_id=engagement_id,
+        criterion_id=criterion.id,
+        result="NOT_TESTED",
+        narrative="Second record",
+        status="DRAFT",
+        text_source="MANUAL",
+        current_version=1,
+        created_by=lead.id,
+    )
+    db_session.add(second)
+    db_session.flush()
+    db_session.add(FindingVersion(
+        finding_id=second.id,
+        version=1,
+        result=second.result,
+        narrative=second.narrative,
+        text_source=second.text_source,
+        evidence_ids=[],
+        changed_by=lead.id,
+    ))
+    db_session.commit()
+    path = f"/api/engagements/{engagement_id}/findings/{second.id}"
+    response = client.post(f"{path}/submit", headers=login_headers(client, lead.email))
+    assert response.status_code == 200 and response.json()["id"] == second.id
+    assert db_session.get(Finding, first["id"]).status == "DRAFT"
+    assert len(client.get(f"{path}/versions", headers=login_headers(client, lead.email)).json()) == 1
+
+
+def test_existing_approved_duplicate_is_preferred_but_other_id_remains_retrievable(client, db_session):
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    first = create_finding(client, lead, engagement_id, criterion.id).json()
+    approved = db_session.get(Finding, first["id"])
+    approved.status = "APPROVED"
+    db_session.commit()
+    duplicate = Finding(
+        engagement_id=engagement_id,
+        criterion_id=criterion.id,
+        result="NOT_TESTED",
+        narrative="Legacy duplicate",
+        status="DRAFT",
+        text_source="MANUAL",
+        current_version=1,
+        created_by=lead.id,
+    )
+    db_session.add(duplicate)
+    db_session.commit()
+    assert client.put(
+        f"/api/engagements/{engagement_id}/assignments",
+        headers=login_headers(client, lead.email),
+        json=[{"criterion_id": criterion.id, "assessor_user_id": lead.id}],
+    ).status_code == 200
+    my_workpaper = client.get(
+        f"/api/engagements/{engagement_id}/my-workpapers", headers=login_headers(client, lead.email)
+    ).json()[0]
+    duplicate_response = client.get(
+        f"/api/engagements/{engagement_id}/findings/{duplicate.id}",
+        headers=login_headers(client, lead.email),
+    )
+    # My Workpapers opens editable work. The approved record remains retrievable.
+    assert my_workpaper["status"] == "DRAFT"
+    historical = client.get(
+        f"/api/engagements/{engagement_id}/findings/{approved.id}",
+        headers=login_headers(client, lead.email),
+    )
+    assert historical.status_code == 200
+    assert historical.json()["status"] == "APPROVED"
+    assert duplicate_response.status_code == 200 and duplicate_response.json()["id"] == duplicate.id
+
+
+def test_submitted_duplicate_rows_remain_visible_to_review_retrieval(client, db_session):
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    approved = create_finding(client, lead, engagement_id, criterion.id).json()
+    db_session.get(Finding, approved["id"]).status = "APPROVED"
+    submitted = Finding(
+        engagement_id=engagement_id,
+        criterion_id=criterion.id,
+        result="NOT_TESTED",
+        narrative="Submitted duplicate",
+        status="SUBMITTED",
+        text_source="MANUAL",
+        current_version=1,
+        created_by=lead.id,
+        submitted_by=lead.id,
+        submitted_at=datetime.now(UTC),
+    )
+    db_session.add(submitted)
+    db_session.commit()
+    rows = client.get(
+        f"/api/engagements/{engagement_id}/findings",
+        headers=login_headers(client, lead.email),
+    ).json()
+    by_id = {row["id"]: row for row in rows}
+    assert by_id[approved["id"]]["status"] == "APPROVED"
+    assert by_id[submitted.id]["status"] == "SUBMITTED"
+
+
+def test_findings_are_engagement_isolated(client, db_session):
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    other_lead = make_user(db_session, "findings.isolation.other@example.test")
+    other_engagement = make_engagement(client, other_lead)
+    other_criterion = make_criterion(db_session, "isolation-other")
+    add_scope(db_session, other_engagement, other_criterion.id, other_lead.id)
+    create_finding(client, lead, engagement_id, criterion.id)
+    create_finding(client, other_lead, other_engagement, other_criterion.id)
+    response = client.get(
+        f"/api/engagements/{other_engagement}/findings",
+        headers=login_headers(client, other_lead.email),
+    )
+    assert response.status_code == 200
+    assert all(row["engagement_id"] == other_engagement for row in response.json())
+
+
+def test_assessor_cannot_approve_or_return_and_lead_can_approve(client, db_session):
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    assessor = make_user(db_session, "findings.review.assessor@example.test", "assessor")
+    lead_headers = login_headers(client, lead.email)
+    assert client.post(
+        f"/api/engagements/{engagement_id}/members",
+        headers=lead_headers,
+        json={"user_id": assessor.id, "role": "assessor"},
+    ).status_code == 201
+    assert client.put(
+        f"/api/engagements/{engagement_id}/assignments",
+        headers=lead_headers,
+        json=[{"criterion_id": criterion.id, "assessor_user_id": assessor.id}],
+    ).status_code == 200
+    assessor_headers = login_headers(client, assessor.email)
+    finding = client.post(
+        f"/api/engagements/{engagement_id}/findings",
+        headers=assessor_headers,
+        json={"criterion_id": criterion.id, "result": "NOT_TESTED", "narrative": "Submitted"},
+    ).json()
+    path = f"/api/engagements/{engagement_id}/findings/{finding['id']}"
+    assert client.post(f"{path}/submit", headers=assessor_headers).status_code == 200
+    assert client.post(f"{path}/approve", headers=assessor_headers).status_code == 403
+    assert client.post(f"{path}/return", headers=assessor_headers, json={"comment": "Revise"}).status_code == 403
+    approved = client.post(f"{path}/approve", headers=lead_headers)
+    assert approved.status_code == 200 and approved.json()["status"] == "APPROVED"
+
+
+def test_lead_return_requires_comment_and_stores_it(client, db_session):
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    assessor = make_user(db_session, "findings.return.assessor@example.test", "assessor")
+    lead_headers = login_headers(client, lead.email)
+    assert client.post(
+        f"/api/engagements/{engagement_id}/members",
+        headers=lead_headers,
+        json={"user_id": assessor.id, "role": "assessor"},
+    ).status_code == 201
+    assert client.put(
+        f"/api/engagements/{engagement_id}/assignments",
+        headers=lead_headers,
+        json=[{"criterion_id": criterion.id, "assessor_user_id": assessor.id}],
+    ).status_code == 200
+    assessor_headers = login_headers(client, assessor.email)
+    finding = client.post(
+        f"/api/engagements/{engagement_id}/findings",
+        headers=assessor_headers,
+        json={"criterion_id": criterion.id, "result": "NOT_TESTED", "narrative": "Submitted"},
+    ).json()
+    path = f"/api/engagements/{engagement_id}/findings/{finding['id']}"
+    assert client.post(f"{path}/submit", headers=assessor_headers).status_code == 200
+    assert client.post(f"{path}/return", headers=lead_headers, json={"comment": ""}).status_code == 422
+    returned = client.post(f"{path}/return", headers=lead_headers, json={"comment": "Please revise"})
+    assert returned.status_code == 200
+    assert returned.json()["status"] == "RETURNED"
+    assert returned.json()["review_comment"] == "Please revise"
+
+
+def test_assigned_workpaper_status_reports_returned_finding(client, db_session):
+    lead, engagement_id, criterion = make_finding_context(client, db_session)
+    assessor = make_user(db_session, "findings.returned.visibility@example.test", "assessor")
+    lead_headers = login_headers(client, lead.email)
+    assessor_headers = login_headers(client, assessor.email)
+    assert client.post(
+        f"/api/engagements/{engagement_id}/members",
+        headers=lead_headers,
+        json={"user_id": assessor.id, "role": "assessor"},
+    ).status_code == 201
+    assert client.put(
+        f"/api/engagements/{engagement_id}/assignments",
+        headers=lead_headers,
+        json=[{"criterion_id": criterion.id, "assessor_user_id": assessor.id}],
+    ).status_code == 200
+    finding = client.post(
+        f"/api/engagements/{engagement_id}/findings",
+        headers=assessor_headers,
+        json={"criterion_id": criterion.id, "result": "NOT_TESTED", "narrative": "Returned"},
+    ).json()
+    path = f"/api/engagements/{engagement_id}/findings/{finding['id']}"
+    assert client.post(f"{path}/submit", headers=assessor_headers).status_code == 200
+    assert client.post(f"{path}/return", headers=lead_headers, json={"comment": "Revise"}).status_code == 200
+    db_session.add(Finding(
+        engagement_id=engagement_id,
+        criterion_id=criterion.id,
+        result="NOT_TESTED",
+        narrative="Approved duplicate",
+        status="APPROVED",
+        text_source="MANUAL",
+        current_version=1,
+        created_by=lead.id,
+    ))
+    db_session.commit()
+    rows = client.get(
+        f"/api/engagements/{engagement_id}/my-workpapers",
+        headers=assessor_headers,
+    ).json()
+    assert rows[0]["status"] == "RETURNED"

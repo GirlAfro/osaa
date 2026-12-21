@@ -70,23 +70,26 @@ def test_prompt_uses_real_citation_example_not_placeholder():
 
 
 def test_fenced_draft_parses_and_does_not_create_finding(client, db_session, lead_assessor, monkeypatch):
-    engagement, criterion, _, _ = setup_chat(db_session, lead_assessor)
-    monkeypatch.setattr(ai_service, "call_model", lambda *_: '```json\n{"procedures": [], "suggested_result": "NOT_TESTED", "justification": "", "gaps": []}\n```')
-    response = chat(client, lead_assessor, engagement.id, mode="draft_workpaper", criterion_id=criterion.id)
+    engagement, criterion, evidence, _ = setup_chat(db_session, lead_assessor)
+    monkeypatch.setattr(ai_service, "call_model", lambda *_: '```json\n{"procedures": [], "narrative": "The supplied evidence was reviewed; no final conclusion is supported.", "suggested_result": "NOT_TESTED", "justification": "", "gaps": []}\n```')
+    response = chat(client, lead_assessor, engagement.id, mode="draft_workpaper", criterion_id=criterion.id,
+        evidence_ids=[evidence.id])
     assert response.status_code == 200 and db_session.scalar(select(Finding)) is None
 
 
 def test_invalid_draft_retries_once_then_succeeds(client, db_session, lead_assessor, monkeypatch):
-    engagement, criterion, _, _ = setup_chat(db_session, lead_assessor)
-    replies = iter(["not json", '{"procedures": [], "suggested_result": "NOT_TESTED", "justification": "", "gaps": []}'])
+    engagement, criterion, evidence, _ = setup_chat(db_session, lead_assessor)
+    replies = iter(["not json", '{"procedures": [], "narrative": "The supplied evidence was reviewed; no final conclusion is supported.", "suggested_result": "NOT_TESTED", "justification": "", "gaps": []}'])
     monkeypatch.setattr(ai_service, "call_model", lambda *_: next(replies))
-    assert chat(client, lead_assessor, engagement.id, mode="draft_workpaper", criterion_id=criterion.id).status_code == 200
+    assert chat(client, lead_assessor, engagement.id, mode="draft_workpaper", criterion_id=criterion.id,
+        evidence_ids=[evidence.id]).status_code == 200
 
 
 def test_invalid_draft_twice_returns_readable_502_and_failed_message(client, db_session, lead_assessor, monkeypatch):
-    engagement, criterion, _, _ = setup_chat(db_session, lead_assessor)
+    engagement, criterion, evidence, _ = setup_chat(db_session, lead_assessor)
     monkeypatch.setattr(ai_service, "call_model", lambda *_: "garbage")
-    response = chat(client, lead_assessor, engagement.id, mode="draft_workpaper", criterion_id=criterion.id)
+    response = chat(client, lead_assessor, engagement.id, mode="draft_workpaper", criterion_id=criterion.id,
+        evidence_ids=[evidence.id])
     assert response.status_code == 502
     assert "structured draft" in response.json()["detail"]
     failed = list(db_session.scalars(select(AIChatMessage).where(
@@ -95,7 +98,8 @@ def test_invalid_draft_twice_returns_readable_502_and_failed_message(client, db_
     user_row = next(item for item in failed if item.role == "user")
     assistant_row = next(item for item in failed if item.role == "assistant")
     assert user_row.content == "hello" and user_row.status != "OK"
-    assert assistant_row.content == "garbage" and assistant_row.status != "OK"
+    assert assistant_row.content == "[failed: invalid structured draft]" and assistant_row.status != "OK"
+    assert "garbage" not in assistant_row.content
     prompts = []
     monkeypatch.setattr(ai_service, "call_model", lambda system, prompt, *_: prompts.append(prompt) or "normal reply")
     assert chat(client, lead_assessor, engagement.id, "next question", conversation_id=assistant_row.conversation_id).status_code == 200

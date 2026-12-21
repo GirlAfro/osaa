@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 
 import {
@@ -9,6 +9,7 @@ import {
   getEngagement,
   getMembers,
   getProgress,
+  hasAssessmentActivity,
   getScope,
   getUsers,
   recordConsent,
@@ -36,15 +37,16 @@ import { ScopePanel } from "../components/ScopePanel";
 import { useAuth } from "../auth/AuthContext";
 import { EngagementProgress as ProgressStepper } from "../components/EngagementProgress";
 import { ReportPanel } from "../components/ReportPanel";
+import { WorkpaperReviewTab } from "../components/WorkpaperReviewTab";
 
 const leadTabs = [
   "Overview",
   "AI consent",
   "Scope",
-  "Team",
   "Assignments",
   "Evidence",
   "Workpapers",
+  "Workpaper Review",
   "Report",
   "AI assistant",
 ];
@@ -56,14 +58,26 @@ const progressTab: Record<string, string> = {
   team: "Assignments",
   evidence: "Evidence",
   workpapers: "Workpapers",
-  review: "Workpapers",
+  review: "Workpaper Review",
   report: "Report",
 };
 
 export function EngagementPage() {
-  const { user } = useAuth();
   const { id } = useParams();
-  const engagementId = Number(id);
+  return <EngagementDetails key={id} engagementId={Number(id)} />;
+}
+
+const requirementOrder = new Intl.Collator("en", { numeric: true });
+
+function orderCriteria(rows: Criterion[]) {
+  return [...rows].sort((a, b) => requirementOrder.compare(a.requirement_id, b.requirement_id));
+}
+
+function EngagementDetails({ engagementId }: { engagementId: number }) {
+  const { user } = useAuth();
+  const [scopedCriteria, setScopedCriteria] = useState<Criterion[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const request = useRef(0);
   const [engagement, setEngagement] = useState<Engagement | null>(null);
   const [progress, setProgress] = useState<EngagementProgress | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
@@ -75,6 +89,7 @@ export function EngagementPage() {
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [workpapers, setWorkpapers] = useState<MyWorkpaper[]>([]);
   const [tab, setTab] = useState("Overview");
+  const initialTabEngagement = useRef<number | null>(null);
   const [openWorkpaperId, setOpenWorkpaperId] = useState<number | null>(null);
   const [workpaperPrefill, setWorkpaperPrefill] = useState<WorkpaperPrefill | null>(null);
   const [evidenceFocusId, setEvidenceFocusId] = useState<number | null>(null);
@@ -89,6 +104,7 @@ export function EngagementPage() {
     scope_of_ai_use: "",
   });
   async function load() {
+    const current = ++request.current;
     try {
       const [item, flow, memberRows, scoped, catalogue, history, activeUsers, assigned, mine] =
         await Promise.all([
@@ -102,32 +118,38 @@ export function EngagementPage() {
           getAssignments(engagementId),
           getMyWorkpapers(engagementId),
         ]);
+      if (current !== request.current) return;
+      setLoadFailed(false);
       setEngagement(item);
       setProgress(flow);
+      if (initialTabEngagement.current !== engagementId) {
+        setTab(
+          user?.role === "assessor"
+            ? "Workpapers"
+            : (progressTab[flow.current_step] ?? "Overview"),
+        );
+        initialTabEngagement.current = engagementId;
+      }
       setMembers(memberRows);
       setSelected(scoped.map((c) => c.id));
-      setCriteria(catalogue);
+      setScopedCriteria(orderCriteria(scoped));
+      setCriteria(orderCriteria(catalogue));
       setConsents(history);
       setUsers(activeUsers);
-      setAssignments(assigned);
-      setWorkpapers(mine);
+      const savedIds = new Set(scoped.map((item) => item.id));
+      setAssignments(assigned.filter((item) => savedIds.has(item.criterion_id)));
+      setWorkpapers(mine.filter((item) => savedIds.has(item.criterion_id)));
     } catch (e) {
+      if (current !== request.current) return;
+      setLoadFailed(true);
       setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (current === request.current) setLoading(false);
     }
   }
   useEffect(() => {
     if (Number.isFinite(engagementId)) void load();
   }, [engagementId]);
-  useEffect(() => {
-    if (progress)
-      setTab(
-        user?.role === "assessor"
-          ? "Workpapers"
-          : (progressTab[progress.current_step] ?? "Overview"),
-      );
-  }, [progress, user?.role]);
   async function action(fn: () => Promise<unknown>, success = "") {
     setError("");
     setMessage("");
@@ -145,10 +167,13 @@ export function EngagementPage() {
         <p>Loading engagement...</p>
       </Layout>
     );
-  if (error && !engagement)
+  if (loadFailed)
     return (
       <Layout>
         <div className="alert alert-danger">{error}</div>
+        <button type="button" onClick={() => { setLoading(true); setError(""); void load(); }}>
+          Retry loading engagement and scope
+        </button>
       </Layout>
     );
   if (!engagement)
@@ -159,9 +184,25 @@ export function EngagementPage() {
     );
   const lead = engagement.my_role === "lead";
   const latestConsent = consents[0];
-  const aiConsentActive =
-    engagement.ai_consent || Boolean(latestConsent && !latestConsent.withdrawn);
-  const scopedCriteria = criteria.filter((c) => selected.includes(c.id));
+  const aiConsentActive = Boolean(latestConsent && !latestConsent.withdrawn);
+  const consentLabel = !latestConsent ? "Not recorded" : latestConsent.withdrawn ? "Withdrawn" : "Recorded";
+  // FR-05: saved scope and approved evidence indicate work even before submission.
+  const assessmentStarted = scopedCriteria.length > 0 || hasAssessmentActivity(progress);
+  const statusLabel = engagement.status === "planned"
+    ? (assessmentStarted ? "In progress" : "Planned")
+    : engagement.status;
+  async function persistScope() {
+    setLoading(true);
+    request.current++;
+    try {
+      await saveScope(engagementId, selected);
+      setOpenWorkpaperId(null);
+      setWorkpaperPrefill(null);
+    } catch (e) {
+      setLoading(false);
+      throw e;
+    }
+  }
   const tabs = lead ? leadTabs : assessorTabs;
   async function submitMember(event: FormEvent) {
     event.preventDefault();
@@ -192,42 +233,48 @@ export function EngagementPage() {
       )}
       {error && <div className="alert alert-danger">{error}</div>}
       {message && <div className="alert alert-success">{message}</div>}
-      <ul className="tabs">
-        {tabs.map((name) => (
-          <li key={name} className={tab === name ? "active" : ""}>
-            <button type="button" onClick={() => setTab(name)}>
-              {name}
-            </button>
-          </li>
-        ))}
-      </ul>
-      {tab === "Overview" && (
-        <section className="stat-grid">
-          {[
-            ["Status", engagement.status],
-            ["My role", engagement.my_role ?? "Not a member"],
-            ["Opened by", engagement.created_by_name ?? "not recorded"],
-            ["Created", new Date(engagement.created_at).toLocaleDateString()],
-            ["AI consent", engagement.ai_consent ? "Recorded" : "Not recorded"],
-          ].map(([label, value]) => (
-            <div className="panel stat-box" key={label}>
-              <div className="panel-heading">{label}</div>
-              <div className="panel-body">{value}</div>
-            </div>
+      <nav className="engagement-menu" aria-label="Assessment">
+        <h2>Assessment</h2>
+        <ul className="tabs">
+          {tabs.map((name) => (
+            <li key={name} className={tab === name ? "active" : ""}>
+              <button type="button" aria-current={tab === name ? "page" : undefined}
+                onClick={() => setTab(name)}>
+                {name}
+              </button>
+            </li>
           ))}
-        </section>
-      )}
-      {tab === "Team" && (
-        <Team
-          members={members}
-          users={users}
-          lead={lead}
-          form={memberForm}
-          setForm={setMemberForm}
-          submit={submitMember}
-          action={action}
-          id={engagementId}
-        />
+        </ul>
+      </nav>
+      <div className="engagement-content">
+        <h2 className="section-title">{tab}</h2>
+      {tab === "Overview" && (
+        <>
+          <section className="stat-grid">
+            {[
+              ["Status", statusLabel],
+              ["My role", engagement.my_role === "lead" ? "Lead" : engagement.my_role === "assessor" ? "Assessor" : "Not a member"],
+              ["Opened by", engagement.created_by_name ?? "not recorded"],
+              ["Created", new Date(engagement.created_at).toLocaleDateString()],
+              ["AI consent", consentLabel],
+            ].map(([label, value]) => (
+              <div className="panel stat-box" key={label}>
+                <div className="panel-heading">{label}</div>
+                <div className="panel-body">{value}</div>
+              </div>
+            ))}
+          </section>
+          <Team
+            members={members}
+            users={users}
+            lead={lead}
+            form={memberForm}
+            setForm={setMemberForm}
+            submit={submitMember}
+            action={action}
+            id={engagementId}
+          />
+        </>
       )}
       {tab === "Assignments" && (
         <AssignmentsPanel
@@ -246,32 +293,35 @@ export function EngagementPage() {
         />
       )}
       {tab === "Workpapers" && (
-        <>
-          {!lead && (
-            <Team
-              members={members}
-              users={users}
-              lead={false}
-              form={memberForm}
-              setForm={setMemberForm}
-              submit={submitMember}
-              action={action}
-              id={engagementId}
-            />
-          )}
-          <WorkpapersTab
-            engagementId={engagementId}
-            criteria={scopedCriteria}
-            assignments={assignments}
-            myWorkpapers={workpapers}
-            members={members}
-            userId={user?.id ?? 0}
-            lead={lead}
-            initialCriterionId={openWorkpaperId}
-            prefill={workpaperPrefill}
-            onProgressRefresh={load}
-          />
-        </>
+        <WorkpapersTab
+          engagementId={engagementId}
+          criteria={scopedCriteria}
+          assignments={assignments}
+          myWorkpapers={workpapers}
+          members={members}
+          userId={user?.id ?? 0}
+          lead={lead}
+          initialCriterionId={openWorkpaperId}
+          prefill={workpaperPrefill}
+          onOpened={() => {
+            setOpenWorkpaperId(null);
+            setWorkpaperPrefill(null);
+          }}
+          onProgressRefresh={load}
+        />
+      )}
+      {tab === "Workpaper Review" && lead && (
+        <WorkpaperReviewTab
+          engagementId={engagementId}
+          criteria={criteria}
+          assignments={assignments}
+          members={members}
+          userId={user?.id ?? 0}
+          onEvidence={(evidenceId) => {
+            setEvidenceFocusId(evidenceId);
+            setTab("Evidence");
+          }}
+        />
       )}
       {tab === "Scope" && (
         <ScopePanel
@@ -279,7 +329,7 @@ export function EngagementPage() {
           selected={selected}
           lead={lead}
           onChange={setSelected}
-          onSave={() => void action(() => saveScope(engagementId, selected), "Scope saved")}
+          onSave={() => void action(persistScope, "Scope saved")}
         />
       )}
       {tab === "AI consent" && (
@@ -318,6 +368,7 @@ export function EngagementPage() {
         <AiTab
           engagementId={engagementId}
           criteria={scopedCriteria}
+            currentUserId={user?.id ?? 0}
           consentActive={aiConsentActive}
           onEvidence={(evidenceId) => {
             setEvidenceFocusId(evidenceId);
@@ -331,6 +382,7 @@ export function EngagementPage() {
         />
       )}
       {tab === "Report" && <ReportPanel engagementId={engagementId} />}
+      </div>
     </Layout>
   );
 }
@@ -361,7 +413,7 @@ function Team({
         {members.length === 0 ? (
           <p>No members found.</p>
         ) : (
-          <table>
+          <table className="team-table">
             <thead>
               <tr>
                 <th>Name</th>

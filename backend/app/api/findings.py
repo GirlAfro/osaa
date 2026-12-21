@@ -55,7 +55,11 @@ def list_findings(
 ) -> list[FindingOut]:
     get_membership(db, engagement_id, user)
     findings = list(
-        db.scalars(select(Finding).where(Finding.engagement_id == engagement_id).order_by(Finding.id)).all()
+        db.scalars(
+            select(Finding)
+            .where(Finding.engagement_id == engagement_id)
+            .order_by(Finding.criterion_id, Finding.updated_at.desc(), Finding.id.desc())
+        ).all()
     )
     return [_finding_out(db, finding) for finding in findings]
 
@@ -96,6 +100,7 @@ def edit(
         [procedure.model_dump() for procedure in payload.procedures] if "procedures" in payload.model_fields_set else _UNSET,
         payload.notes if "notes" in payload.model_fields_set else _UNSET,
         payload.justification if "justification" in payload.model_fields_set else _UNSET,
+        source_chat_message_id=payload.source_chat_message_id,
     )
     db.commit()
     db.refresh(finding)

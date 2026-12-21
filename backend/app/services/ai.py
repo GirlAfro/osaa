@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import UTC, datetime
@@ -9,9 +10,11 @@ import httpx
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
+from urllib.parse import urlparse
 
 from app.config import settings
 from app.database import SessionLocal
+from app.deps import get_membership, require_ai_consent, require_in_scope
 from app.models import AIAnalysis, Criterion, Evidence, User
 from app.schemas import AIAnalysisResult
 from app.services.audit import log
@@ -27,6 +30,45 @@ TIMED_OUT = "TIMED_OUT"
 MAX_TOKENS = 1200
 
 
+class AIProviderError(RuntimeError):
+    category = "PROVIDER_ERROR"
+
+
+class AIProviderRefusal(AIProviderError):
+    category = "PROVIDER_REFUSAL"
+
+
+class AIResponseTruncated(AIProviderError):
+    category = "RESPONSE_TRUNCATED"
+WORKPAPER_DRAFT_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["procedures", "narrative", "suggested_result", "justification", "gaps"],
+    "properties": {
+        "procedures": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["procedure_ref", "response", "evidence_ids"],
+                "properties": {
+                    "procedure_ref": {"type": "string"},
+                    "response": {"type": "string"},
+                    "evidence_ids": {"type": "array", "items": {"type": "integer"}},
+                },
+            },
+        },
+        "narrative": {"type": "string", "minLength": 1},
+        "suggested_result": {
+            "type": "string",
+            "enum": ["IN_PLACE", "NOT_IN_PLACE", "NOT_APPLICABLE", "NOT_TESTED"],
+        },
+        "justification": {"type": "string"},
+        "gaps": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+
 def _system_prompt() -> str:
     path = Path(__file__).resolve().parent.parent / "prompts" / "criterion_analysis_v1.txt"
     return path.read_text(encoding="utf-8")
@@ -37,8 +79,14 @@ def _mock_answer(user_prompt: str, system_prompt: str = "") -> str:
     evidence_id = int(match.group(1)) if match else 0
     text = match.group(2).strip() if match else ""
     quote = text[:120]
-    if "draft_workpaper" in system_prompt:
-        return json.dumps({"procedures": [], "suggested_result": "NOT_TESTED", "justification": "", "gaps": []})
+    if '"procedures"' in system_prompt and '"narrative"' in system_prompt:
+        return json.dumps({
+            "procedures": [],
+            "narrative": "The supplied sanitised evidence was reviewed; the available material is insufficient for a final conclusion.",
+            "suggested_result": "NOT_TESTED",
+            "justification": "",
+            "gaps": ["Additional evidence is needed."],
+        })
     if "chat_v1" in system_prompt:
         return "The supplied evidence can be reviewed against the criterion."
     return json.dumps(
@@ -61,6 +109,7 @@ def call_model(
     user_prompt: str,
     temperature: float = 0.1,
     json_mode: bool = True,
+    structured_output: bool = False,
 ) -> str:
     provider = (settings.ai_provider or "mock").strip().lower()
     if provider == "mock":
@@ -71,23 +120,57 @@ def call_model(
     url = settings.ai_base_url.rstrip("/")
     if not url.endswith("/chat/completions"):
         url += "/chat/completions"
-    response = httpx.post(
-        url,
-        headers={"Authorization": f"Bearer {settings.ai_api_key}"},
-        json={
-            "model": settings.ai_model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "temperature": temperature,
-            "max_tokens": MAX_TOKENS,
-            **({"response_format": {"type": "json_object"}} if json_mode else {}),
-        },
-        timeout=settings.ai_timeout_seconds,
-    )
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"]
+    response_format = None
+    if json_mode:
+        official_openai = urlparse(settings.ai_base_url.strip()).hostname == "api.openai.com"
+        if structured_output and official_openai:
+            response_format = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "workpaper_draft",
+                    "strict": True,
+                    "schema": WORKPAPER_DRAFT_SCHEMA,
+                },
+            }
+        else:
+            response_format = {"type": "json_object"}
+    request = {
+        "model": settings.ai_model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": temperature,
+        "max_tokens": MAX_TOKENS,
+    }
+    if response_format is not None:
+        request["response_format"] = response_format
+    try:
+        response = httpx.post(
+            url,
+            headers={"Authorization": f"Bearer {settings.ai_api_key}"},
+            json=request,
+            timeout=settings.ai_timeout_seconds,
+        )
+        response.raise_for_status()
+        result = response.json()
+    except (httpx.HTTPError, ValueError, TypeError) as error:
+        raise AIProviderError() from error
+    try:
+        choice = result["choices"][0]
+        message = choice["message"]
+        if choice.get("finish_reason") == "length":
+            raise AIResponseTruncated()
+        if choice.get("finish_reason") == "content_filter" or message.get("refusal"):
+            raise AIProviderRefusal()
+        content = message.get("content")
+    except AIProviderError:
+        raise
+    except (KeyError, IndexError, TypeError):
+        raise AIProviderError()
+    if not isinstance(content, str) or not content.strip():
+        raise AIProviderRefusal()
+    return content
 
 
 def build_user_prompt(criterion: Criterion, evidence: list[tuple[int, str]]) -> str:
@@ -118,12 +201,17 @@ def _ground_result(result: AIAnalysisResult, evidence_text: dict[int, str]) -> t
     total = 0
     grounded_count = 0
     for observation in output["observations"]:
+        valid_excerpts = []
         for excerpt in observation["excerpts"]:
             source = evidence_text.get(excerpt["evidence_id"], "")
+            if not source:
+                continue
             grounded = _normalise(excerpt["quote"]) in _normalise(source)
             excerpt["grounded"] = grounded
+            valid_excerpts.append(excerpt)
             total += 1
             grounded_count += int(grounded)
+        observation["excerpts"] = valid_excerpts
     return output, grounded_count / total if total else 1.0
 
 
@@ -149,16 +237,37 @@ def run_analysis(analysis_id: int) -> None:
         analysis.status = RUNNING
         db.commit()
         try:
+            db.expire_all()
+            analysis = db.get(AIAnalysis, analysis_id)
+            requester = db.get(User, analysis.requested_by)
+            if requester is None:
+                raise RuntimeError("Analysis requester is unavailable")
+            get_membership(db, analysis.engagement_id, requester)
+            require_ai_consent(db, analysis.engagement_id, requester)
+            require_in_scope(db, analysis.engagement_id, analysis.criterion_id, requester)
             criterion = db.get(Criterion, analysis.criterion_id)
+            selected_ids = list(dict.fromkeys(analysis.evidence_ids))
             evidence_rows = list(
                 db.scalars(
                     select(Evidence)
                     .options(selectinload(Evidence.pages))
-                    .where(Evidence.id.in_(analysis.evidence_ids))
+                    .where(
+                        Evidence.id.in_(selected_ids),
+                        Evidence.engagement_id == analysis.engagement_id,
+                        Evidence.status == "SANITISATION_APPROVED",
+                    )
                 ).all()
             )
+            if len(evidence_rows) != len(selected_ids):
+                raise RuntimeError("Selected evidence is no longer eligible")
             evidence_text = {item.id: get_ai_ready_text(item) for item in evidence_rows}
-            prompt_evidence = [(evidence_id, evidence_text[evidence_id]) for evidence_id in analysis.evidence_ids]
+            current_hashes = {
+                str(evidence_id): hashlib.sha256(evidence_text[evidence_id].encode("utf-8")).hexdigest()
+                for evidence_id in selected_ids
+            }
+            if current_hashes != analysis.input_hashes:
+                raise RuntimeError("Selected evidence changed after analysis was queued")
+            prompt_evidence = [(evidence_id, evidence_text[evidence_id]) for evidence_id in selected_ids]
             user_prompt = build_user_prompt(criterion, prompt_evidence)
             system_prompt = _system_prompt()
             _, prompt_pan_count, _, _ = scan_pan_candidates_with_diagnostics(system_prompt + "\n" + user_prompt)

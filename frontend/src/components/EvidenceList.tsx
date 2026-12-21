@@ -1,4 +1,6 @@
-import type { Member } from "../api/engagements";
+import { useEffect, useMemo, useState } from "react";
+
+import type { Criterion, Member } from "../api/engagements";
 import type { Evidence, Sanitisation } from "../api/evidence";
 
 const labels: Record<string, string> = {
@@ -7,6 +9,13 @@ const labels: Record<string, string> = {
   SANITISATION_REJECTED: "Rejected",
   FAILED: "Failed",
 };
+const statusOptions = [
+  ["SANITISATION_PENDING", "Pending sanitisation"],
+  ["SANITISATION_APPROVED", "Approved"],
+  ["SANITISATION_REJECTED", "Rejected"],
+  ["UPLOADED", "Uploaded"],
+  ["FAILED", "Failed"],
+] as const;
 function counts(item: Sanitisation | undefined) {
   return Object.values(item?.detection_counts ?? {}).reduce((total, value) => total + value, 0);
 }
@@ -34,33 +43,124 @@ function status(item: Evidence, currentUserId: number) {
 }
 
 export function EvidenceList({
+  engagementId,
   items,
   sanitisation,
+  criteria,
   members,
   currentUserId,
   selectedId,
   onSelect,
 }: {
+  engagementId: number;
   items: Evidence[];
   sanitisation: Record<number, Sanitisation>;
+  criteria: Criterion[];
   members: Member[];
   currentUserId: number;
   selectedId: number | null;
   onSelect: (id: number) => void;
 }) {
-  if (items.length === 0)
-    return (
-      <section className="panel">
-        <div className="panel-heading">Evidence</div>
-        <div className="panel-body">
-          <p>No evidence has been uploaded.</p>
-        </div>
-      </section>
-    );
+  const [query, setQuery] = useState("");
+  const [criterionId, setCriterionId] = useState("");
+  const [myUploads, setMyUploads] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("");
+  useEffect(() => {
+    setQuery("");
+    setCriterionId("");
+    setMyUploads(false);
+    setStatusFilter("");
+  }, [engagementId]);
+  const filteredItems = useMemo(() => {
+    const text = query.trim().toLowerCase();
+    return items.filter((item) => {
+      const criterion = criteria.find((entry) => entry.id === item.criterion_id);
+      const searchable = [
+        item.title,
+        String(item.id),
+        `e${item.id}`,
+        criterion?.requirement_id ?? "",
+        criterion?.title ?? "",
+      ].join(" ").toLowerCase();
+      return (
+        (!text || searchable.includes(text)) &&
+        (!criterionId ||
+          (criterionId === "unassigned" ? item.criterion_id == null : String(item.criterion_id) === criterionId)) &&
+        (!myUploads || item.collected_by === currentUserId) &&
+        (!statusFilter || item.status === statusFilter)
+      );
+    });
+  }, [criteria, currentUserId, criterionId, items, myUploads, query, statusFilter]);
+  const clearFilters = () => {
+    setQuery("");
+    setCriterionId("");
+    setMyUploads(false);
+    setStatusFilter("");
+  };
   return (
     <section className="panel">
       <div className="panel-heading">Evidence</div>
       <div className="panel-body evidence-table">
+        <div className="evidence-filters form-grid">
+          <label htmlFor="evidence-search">
+            Search by filename, evidence ID or requirement
+            <input
+              id="evidence-search"
+              placeholder="Search by filename, evidence ID or requirement"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <label htmlFor="evidence-requirement">
+            Requirement
+            <select
+              id="evidence-requirement"
+              value={criterionId}
+              onChange={(event) => setCriterionId(event.target.value)}
+            >
+              <option value="">All requirements</option>
+              {criteria.map((criterion) => (
+                <option key={criterion.id} value={criterion.id}>
+                  {criterion.requirement_id} — {criterion.title}
+                </option>
+              ))}
+              <option value="unassigned">Unassigned evidence</option>
+            </select>
+          </label>
+          <label htmlFor="evidence-status">
+            Status
+            <select
+              id="evidence-status"
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+            >
+              <option value="">All statuses</option>
+              {statusOptions.map(([value, name]) => (
+                <option key={value} value={value}>{name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="check-row" htmlFor="evidence-my-uploads">
+            <input
+              id="evidence-my-uploads"
+              type="checkbox"
+              checked={myUploads}
+              onChange={(event) => setMyUploads(event.target.checked)}
+            />
+            My uploads
+          </label>
+          <button className="btn btn-small" type="button" onClick={clearFilters}>
+            Clear filters
+          </button>
+        </div>
+        <p className="form-hint">
+          Showing {filteredItems.length} of {items.length} evidence items
+        </p>
+        {items.length === 0 ? (
+          <p>No evidence has been uploaded.</p>
+        ) : filteredItems.length === 0 ? (
+          <p>No evidence matches the selected filters.</p>
+        ) : (
         <table>
           <thead>
             <tr>
@@ -76,7 +176,7 @@ export function EvidenceList({
             </tr>
           </thead>
           <tbody>
-            {items.map((item) => (
+            {filteredItems.map((item) => (
               <tr key={item.id} className={selectedId === item.id ? "selected-row" : ""}>
                 <td>
                   <button className="link-button" type="button" onClick={() => onSelect(item.id)}>
@@ -91,9 +191,6 @@ export function EvidenceList({
                       {item.collected_by === currentUserId ? "Review now" : "View sanitised text"}
                     </button>
                   )}
-                  {rejection(item, members) && (
-                    <div className="rejection-notice">{rejection(item, members)}</div>
-                  )}
                 </td>
                 <td>{item.type}</td>
                 <td>
@@ -107,7 +204,8 @@ export function EvidenceList({
                 <td>{new Date(item.created_at).toLocaleString()}</td>
                 <td className="hash">{item.sha256 ?? "—"}</td>
                 <td>
-                  <span className={`status status-${item.status.toLowerCase()}`}>
+                  <span className={`status status-${item.status.toLowerCase()}`}
+                    title={rejection(item, members) ?? undefined}>
                     {status(item, currentUserId)}
                   </span>
                 </td>
@@ -119,6 +217,7 @@ export function EvidenceList({
             ))}
           </tbody>
         </table>
+        )}
       </div>
     </section>
   );

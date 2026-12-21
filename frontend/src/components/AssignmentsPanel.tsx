@@ -88,7 +88,7 @@ export function AssignmentsPanel({
             </tbody>
           </table>
         )}
-        {editable && (
+        {editable && criteria.length > 0 && (
           <button className="btn btn-primary" type="button" onClick={() => void save()}>
             Save assignments
           </button>

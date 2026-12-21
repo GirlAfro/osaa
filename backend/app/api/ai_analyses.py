@@ -28,28 +28,32 @@ def create_analysis(
     get_membership(db, engagement_id, user)
     require_ai_consent(db, engagement_id, user)
     require_in_scope(db, engagement_id, payload.criterion_id, user)
+    selected_ids = list(dict.fromkeys(payload.evidence_ids))
     criterion = db.get(Criterion, payload.criterion_id)
     evidence_rows = list(
         db.scalars(
             select(Evidence)
             .options(selectinload(Evidence.pages))
-            .where(Evidence.id.in_(payload.evidence_ids), Evidence.engagement_id == engagement_id)
+            .where(Evidence.id.in_(selected_ids), Evidence.engagement_id == engagement_id)
         ).all()
     )
-    if len(evidence_rows) != len(set(payload.evidence_ids)):
-        raise HTTPException(status_code=409, detail="Evidence is not part of this engagement")
+    if len(evidence_rows) != len(selected_ids):
+        raise HTTPException(status_code=409, detail="Selected evidence is not eligible for AI processing")
     if any(item.status != "SANITISATION_APPROVED" for item in evidence_rows):
-        raise HTTPException(status_code=409, detail="Evidence sanitisation is not approved")
-    evidence_text = {item.id: get_ai_ready_text(item) for item in evidence_rows}
+        raise HTTPException(status_code=409, detail="Selected evidence is not eligible for AI processing")
+    try:
+        evidence_text = {item.id: get_ai_ready_text(item) for item in evidence_rows}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="Selected evidence is not eligible for AI processing") from exc
     input_hashes = {
         str(evidence_id): hashlib.sha256(evidence_text[evidence_id].encode("utf-8")).hexdigest()
-        for evidence_id in payload.evidence_ids
+        for evidence_id in selected_ids
     }
     provider = (settings.ai_provider or "mock").strip().lower() or "mock"
     analysis = AIAnalysis(
         engagement_id=engagement_id,
         criterion_id=criterion.id,
-        evidence_ids=payload.evidence_ids,
+        evidence_ids=selected_ids,
         input_hashes=input_hashes,
         provider=provider,
         model=settings.ai_model or "mock",
@@ -60,7 +64,7 @@ def create_analysis(
     )
     db.add(analysis)
     db.flush()
-    log(db, user, "ai_analysis_requested", "ai_analysis", str(analysis.id), engagement_id=engagement_id, criterion_id=criterion.id, evidence_ids=payload.evidence_ids)
+    log(db, user, "ai_analysis_requested", "ai_analysis", str(analysis.id), engagement_id=engagement_id, criterion_id=criterion.id, evidence_ids=selected_ids)
     db.commit()
     db.refresh(analysis)
     background_tasks.add_task(run_analysis, analysis.id)

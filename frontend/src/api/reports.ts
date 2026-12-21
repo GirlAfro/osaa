@@ -10,18 +10,20 @@ export type Report = {
   };
   overall_result: string;
   assessment_type: string;
+  completion_status: string;
   counts: Record<string, number>;
+  warnings: string[];
   summary_by_requirement: Array<Record<string, string | number>>;
   findings: Array<{
     criterion: { code: string; text: string | null };
     result: string;
     narrative: string;
     procedures: Array<{ procedure_ref: string; response: string; evidence_references: string[] }>;
-    notes: string | null;
     justification: string | null;
     assessor: { name: string } | null;
     approved_by: { name: string } | null;
     approved_at: string | null;
+    approved_version: number;
     version: number;
     text_source: string;
     evidence: Array<{ reference: string }>;
@@ -41,6 +43,8 @@ export type Report = {
     sanitisation_approved_by: { name: string } | null;
     sanitisation_approved_at: string | null;
     criteria: string[];
+    procedures: string[];
+    eligible: boolean;
   }>;
   ai_use: {
     consent_active: boolean;

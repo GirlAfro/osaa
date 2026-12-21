@@ -17,6 +17,19 @@ from app.services.chat import CHAT_PROMPT_VERSION, DRAFT_PROMPT_VERSION, build_c
 from app.services.masking import scan_pan_candidates_with_diagnostics
 
 router = APIRouter(prefix="/api/engagements", tags=["ai-chat"])
+DRAFT_FAILURE_DETAIL = "The assistant could not produce a structured draft. Try again or write the workpaper manually."
+
+
+def _provider_context(db: Session, engagement_id: int, user: User, payload: ChatCreate):
+    db.flush()
+    db.expire_all()
+    get_membership(db, engagement_id, user)
+    require_ai_consent(db, engagement_id, user)
+    if payload.criterion_id is not None:
+        require_in_scope(db, engagement_id, payload.criterion_id, user)
+    return build_context(
+        db, engagement_id, payload.criterion_id, payload.notes, payload.evidence_ids
+    )
 
 
 def _save(db: Session, item: AIChatMessage) -> None:
@@ -49,6 +62,8 @@ def send_chat(engagement_id: int, payload: ChatCreate, db: Session = Depends(get
     require_ai_consent(db, engagement_id, user)
     if payload.mode == "draft_workpaper" and payload.criterion_id is None:
         raise HTTPException(status_code=422, detail="criterion_id is required for draft_workpaper mode")
+    if payload.mode == "draft_workpaper" and not payload.evidence_ids:
+        raise HTTPException(status_code=422, detail="At least one evidence item is required for a draft")
     if payload.criterion_id is not None:
         require_in_scope(db, engagement_id, payload.criterion_id, user)
     conversation = _conversation(db, user, engagement_id, payload)
@@ -62,25 +77,44 @@ def send_chat(engagement_id: int, payload: ChatCreate, db: Session = Depends(get
         log(db, user, "chat_blocked", "ai_chat", None, engagement_id=engagement_id, user_id=user.id, mode=payload.mode, message_length=len(payload.message), reason_code="pan_guard", outcome="DENIED")
         db.commit()
         raise HTTPException(status_code=422, detail="Card number detected. Remove it and try again.")
-    context, valid_ids, truncated, evidence_text = build_context(db, engagement_id, payload.criterion_id, payload.notes)
+    context, valid_ids, truncated, evidence_text = build_context(
+        db, engagement_id, payload.criterion_id, payload.notes, payload.evidence_ids
+    )
     prior = conversation_history(db, conversation.id)
     _save(db, AIChatMessage(engagement_id=engagement_id, user_id=user.id, conversation_id=conversation.id,
         criterion_id=payload.criterion_id, role="user", mode=payload.mode, content=payload.message,
         status="OK", prompt_version=prompt_version, model=model))
+    context, valid_ids, truncated, evidence_text = _provider_context(db, engagement_id, user, payload)
     history = f"conversation history (oldest first):\n{prior}\n" if prior else ""
     user_prompt = history + context + "\nassessor request:\n" + payload.message
     if scan_pan_candidates_with_diagnostics(system_prompt(payload.mode) + "\n" + user_prompt)[1]:
         return _failed(db, user, engagement_id, payload, conversation, "[blocked: card number in prompt]", 502)
     try:
         raw = ai_service.call_model(system_prompt(payload.mode), user_prompt, 0.2 if payload.mode == "chat" else 0.1,
-            payload.mode == "draft_workpaper")
-    except Exception:
-        return _failed(db, user, engagement_id, payload, conversation, "[failed: provider error]", 502)
-    return _complete(db, user, engagement_id, payload, conversation, raw, valid_ids, evidence_text, truncated, prompt_version, model)
+            payload.mode == "draft_workpaper", payload.mode == "draft_workpaper")
+    except HTTPException:
+        raise
+    except Exception as error:
+        detail = "AI provider failed"
+        if payload.mode == "draft_workpaper" and isinstance(error, ai_service.AIProviderRefusal):
+            detail = DRAFT_FAILURE_DETAIL
+        return _failed(
+            db,
+            user,
+            engagement_id,
+            payload,
+            conversation,
+            "[failed: provider error]",
+            502,
+            detail=detail,
+            failure_category=getattr(error, "category", "PROVIDER_ERROR"),
+        )
+    return _complete(db, user, engagement_id, payload, conversation, raw, valid_ids, evidence_text, truncated, prompt_version, model, prior)
 
 
 def _failed(db: Session, user: User, engagement_id: int, payload: ChatCreate, conversation: AIConversation,
-            content: str, code: int, detail: str = "AI provider failed") -> ChatResponse:
+            content: str, code: int, detail: str = "AI provider failed",
+            failure_category: str = "PROVIDER_ERROR") -> ChatResponse:
     latest_user = db.scalar(select(AIChatMessage).where(
         AIChatMessage.conversation_id == conversation.id, AIChatMessage.role == "user"
     ).order_by(AIChatMessage.id.desc()))
@@ -90,14 +124,14 @@ def _failed(db: Session, user: User, engagement_id: int, payload: ChatCreate, co
         criterion_id=payload.criterion_id, role="assistant", mode=payload.mode, content=content, status="FAILED",
         prompt_version=CHAT_PROMPT_VERSION if payload.mode == "chat" else DRAFT_PROMPT_VERSION, model=settings.ai_model or "mock")
     _save(db, item)
-    log(db, user, "chat_blocked" if content.startswith("[blocked:") else "chat_failed", "ai_chat", str(item.id), engagement_id=engagement_id, mode=payload.mode, message_length=len(payload.message), reason_code="output_pan_guard" if "card number" in detail.lower() else "provider_error", outcome="DENIED" if content.startswith("[blocked:") else "SUCCESS")
+    log(db, user, "chat_blocked" if content.startswith("[blocked:") else "chat_failed", "ai_chat", str(item.id), engagement_id=engagement_id, mode=payload.mode, message_length=len(payload.message), reason_code="PAN_GUARD" if "card number" in detail.lower() else failure_category, outcome="DENIED" if content.startswith("[blocked:") else "SUCCESS")
     db.commit()
     raise HTTPException(status_code=code, detail=detail)
 
 
 def _complete(db: Session, user: User, engagement_id: int, payload: ChatCreate, conversation: AIConversation,
               raw: str, valid_ids: set[int], evidence_text: dict[int, str], truncated: bool,
-              prompt_version: str, model: str) -> ChatResponse:
+              prompt_version: str, model: str, prior: str) -> ChatResponse:
     if scan_pan_candidates_with_diagnostics(raw)[1]:
         return _failed(db, user, engagement_id, payload, conversation, "[blocked: card number in output]", 502,
                        "Card number detected in assistant output")
@@ -105,21 +139,49 @@ def _complete(db: Session, user: User, engagement_id: int, payload: ChatCreate, 
         if payload.mode == "chat":
             cited, invalid = validate_citations(raw, valid_ids)
             answer, draft = raw, None
+            if invalid:
+                answer = "Response withheld because it cited unselected evidence. Check the selection and try again."
         else:
             try:
-                draft, invalid = parse_draft(raw, valid_ids, evidence_text)
+                draft, invalid = parse_draft(raw, valid_ids, evidence_text, require_narrative=True)
+            except HTTPException:
+                raise
             except Exception:
-                raw = ai_service.call_model(system_prompt(payload.mode), raw + "\nReturn only a valid JSON workpaper object.", 0.1, True)
+                context, valid_ids, truncated, evidence_text = _provider_context(db, engagement_id, user, payload)
+                history = f"conversation history (oldest first):\n{prior}\n" if prior else ""
+                retry_prompt = (
+                    history + context + "\nassessor request:\n" + payload.message
+                    + "\nPrevious response was invalid. Return only this JSON object shape, with no markdown or extra fields: "
+                    + '{"procedures":[{"procedure_ref":"...","response":"...","evidence_ids":[]}],'
+                    + '"narrative":"...",'
+                    + '"suggested_result":"NOT_TESTED","justification":"...","gaps":["..."]}. '
+                    + "All fields are mandatory, narrative must be meaningful, non-empty, and evidence-based, evidence_ids must contain numeric supplied IDs, and null is not allowed."
+                )
+                if scan_pan_candidates_with_diagnostics(retry_prompt)[1]:
+                    return _failed(db, user, engagement_id, payload, conversation, "[blocked: card number in prompt]", 502)
+                raw = ai_service.call_model(system_prompt(payload.mode), retry_prompt, 0.1, True, True)
                 if scan_pan_candidates_with_diagnostics(raw)[1]:
                     return _failed(db, user, engagement_id, payload, conversation, "[blocked: card number in output]", 502,
                                    "Card number detected in assistant output")
-                draft, invalid = parse_draft(raw, valid_ids, evidence_text)
-            cited, _ = validate_citations(raw, valid_ids)
+                draft, invalid = parse_draft(raw, valid_ids, evidence_text, require_narrative=True)
             answer = draft_json(draft)
-    except Exception:
-        content = raw if payload.mode == "draft_workpaper" else "[failed: invalid model response]"
-        detail = "The assistant could not produce a structured draft. Try again or write the workpaper manually." if payload.mode == "draft_workpaper" else "AI provider failed"
-        return _failed(db, user, engagement_id, payload, conversation, content, 502, detail)
+            cited, _ = validate_citations(answer, valid_ids)
+    except HTTPException:
+        raise
+    except Exception as error:
+        content = "[failed: invalid structured draft]" if payload.mode == "draft_workpaper" else "[failed: invalid model response]"
+        detail = DRAFT_FAILURE_DETAIL if payload.mode == "draft_workpaper" else "AI provider failed"
+        return _failed(
+            db,
+            user,
+            engagement_id,
+            payload,
+            conversation,
+            content,
+            502,
+            detail,
+            getattr(error, "category", "PROVIDER_ERROR"),
+        )
     assistant = AIChatMessage(engagement_id=engagement_id, user_id=user.id, conversation_id=conversation.id,
         criterion_id=payload.criterion_id, role="assistant", mode=payload.mode, content=answer, status="OK",
         prompt_version=prompt_version, model=model)

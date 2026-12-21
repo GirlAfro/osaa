@@ -27,6 +27,7 @@ export type Conversation = {
 export type DraftProcedure = { procedure_ref: string; response: string; evidence_ids: number[] };
 export type DraftWorkpaper = {
   procedures: DraftProcedure[];
+  narrative: string;
   suggested_result: "IN_PLACE" | "NOT_IN_PLACE" | "NOT_APPLICABLE" | "NOT_TESTED";
   justification: string;
   gaps: string[];
@@ -45,6 +46,7 @@ export type ChatRequest = {
   message: string;
   mode?: ChatMode;
   criterion_id?: number;
+  evidence_ids?: number[];
   notes?: string;
   conversation_id?: number;
 };

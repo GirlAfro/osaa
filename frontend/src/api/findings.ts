@@ -41,6 +41,7 @@ export type FindingVersion = {
   changed_at: string;
 };
 export type FindingPatch = {
+  source_chat_message_id?: number;
   result?: FindingResult;
   narrative?: string;
   evidence_ids?: number[];
@@ -48,6 +49,23 @@ export type FindingPatch = {
   notes?: string;
   justification?: string;
 };
+
+const findingStatusPriority: Record<FindingStatus, number> = {
+  DRAFT: 1,
+  RETURNED: 2,
+  SUBMITTED: 3,
+  APPROVED: 4,
+};
+
+export const selectCurrentFinding = (findings: Finding[], criterionId: number): Finding | undefined =>
+  findings
+    .filter((item) => item.criterion_id === criterionId)
+    .sort(
+      (left, right) =>
+        findingStatusPriority[right.status] - findingStatusPriority[left.status] ||
+        Date.parse(right.updated_at) - Date.parse(left.updated_at) ||
+        right.id - left.id,
+    )[0];
 
 export const getFindings = (id: number) => apiRequest<Finding[]>(`/api/engagements/${id}/findings`);
 export type FindingCreate = {

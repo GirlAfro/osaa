@@ -7,6 +7,7 @@ from app.deps import get_current_user, get_membership, require_lead
 from app.models import Criterion, EngagementAssignment, EngagementMember, EngagementScope, Finding, User
 from app.schemas import AssignmentCreate, AssignmentOut, MyWorkpaperOut
 from app.services.audit import log
+from app.services.findings import select_current_finding
 
 router = APIRouter(prefix="/api/engagements", tags=["assignments"])
 
@@ -55,6 +56,8 @@ def list_assignments(
     get_membership(db, engagement_id, user)
     rows = db.execute(
         select(EngagementAssignment, Criterion, User)
+        .join(EngagementScope, (EngagementScope.engagement_id == EngagementAssignment.engagement_id)
+              & (EngagementScope.criterion_id == EngagementAssignment.criterion_id))
         .join(Criterion, Criterion.id == EngagementAssignment.criterion_id)
         .join(User, User.id == EngagementAssignment.assessor_user_id)
         .where(EngagementAssignment.engagement_id == engagement_id)
@@ -72,12 +75,23 @@ def my_workpapers(
     get_membership(db, engagement_id, user)
     rows = db.execute(
         select(EngagementAssignment, Criterion)
+        .join(EngagementScope, (EngagementScope.engagement_id == EngagementAssignment.engagement_id)
+              & (EngagementScope.criterion_id == EngagementAssignment.criterion_id))
         .join(Criterion, Criterion.id == EngagementAssignment.criterion_id)
         .where(EngagementAssignment.engagement_id == engagement_id, EngagementAssignment.assessor_user_id == user.id)
         .order_by(EngagementAssignment.criterion_id)
     ).all()
     result = []
     for assignment, criterion in rows:
-        finding = db.scalar(select(Finding).where(Finding.engagement_id == engagement_id, Finding.criterion_id == criterion.id).order_by(Finding.id.desc()))
+        findings = list(
+            db.scalars(
+                select(Finding).where(
+                    Finding.engagement_id == engagement_id,
+                    Finding.criterion_id == criterion.id,
+                )
+            ).all()
+        )
+        editable = [item for item in findings if item.status in {"DRAFT", "RETURNED"}]
+        finding = select_current_finding(editable) or select_current_finding(findings)
         result.append(MyWorkpaperOut.model_validate({"criterion_id": criterion.id, "requirement_id": criterion.requirement_id, "title": criterion.title, "assessor_user_id": user.id, "status": finding.status if finding else "NOT_STARTED"}))
     return result

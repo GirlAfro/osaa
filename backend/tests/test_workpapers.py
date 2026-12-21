@@ -4,6 +4,7 @@ from sqlalchemy import select
 
 from app.models import AIConsent, AuditLog, EngagementAssignment, EngagementScope, Evidence, Finding, FindingVersion
 from app.services import ai as ai_service
+from app.models import EvidencePage
 from conftest import TEST_PASSWORD, login_headers
 from test_findings import make_criterion, make_engagement, make_user
 
@@ -113,10 +114,20 @@ def test_lead_can_use_ai_and_submit_a_self_assigned_workpaper(client, db_session
     assigned = client.put(f"/api/engagements/{engagement_id}/assignments", headers=headers,
         json=[{"criterion_id": criterion.id, "assessor_user_id": lead.id}])
     assert assigned.status_code == 200
-    monkeypatch.setattr(ai_service, "call_model", lambda *_: '{"procedures": [], "suggested_result": "NOT_TESTED", "justification": "", "gaps": []}')
+    evidence = Evidence(
+        engagement_id=engagement_id, criterion_id=criterion.id, type="document",
+        title="Reviewed record", collected_at=datetime.now(UTC), collected_by=lead.id,
+        status="SANITISATION_APPROVED",
+    )
+    evidence.pages.append(EvidencePage(page_number=1, text="Review incomplete.", method="pdf_text"))
+    db_session.add(evidence)
+    db_session.commit()
+    monkeypatch.setattr(ai_service, "call_model", lambda *_: '{"procedures": [], "narrative": "Review incomplete.", "suggested_result": "NOT_TESTED", "justification": "", "gaps": []}')
     draft = client.post(f"/api/engagements/{engagement_id}/chat", headers=headers,
-        json={"message": "Draft this workpaper", "mode": "draft_workpaper", "criterion_id": criterion.id})
+        json={"message": "Draft this workpaper", "mode": "draft_workpaper",
+              "criterion_id": criterion.id, "evidence_ids": [evidence.id]})
     assert draft.status_code == 200
+    assert draft.json()["draft"]["narrative"] == "Review incomplete."
     finding = client.post(f"/api/engagements/{engagement_id}/findings", headers=headers, json={
         "criterion_id": criterion.id, "result": "NOT_TESTED", "narrative": "AI-assisted assessment narrative.", "procedures": [], "justification": "",
         "source_chat_message_id": draft.json()["message_id"]})

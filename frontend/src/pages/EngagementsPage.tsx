@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { getEngagements, type Engagement } from "../api/engagements";
+import { getEngagements, getProgress, hasAssessmentActivity, type Engagement } from "../api/engagements";
 import { useAuth } from "../auth/AuthContext";
 import { EngagementCreatePanel } from "../components/EngagementCreatePanel";
 import { Layout } from "../components/Layout";
@@ -37,6 +37,24 @@ export function EngagementsPage() {
   );
 }
 
+function PlannedStatus({ id }: { id: number }) {
+  const [label, setLabel] = useState("Loading…");
+  useEffect(() => {
+    let active = true;
+    getProgress(id)
+      .then((progress) => {
+        if (active) setLabel(hasAssessmentActivity(progress) ? "In progress" : "Planned");
+      })
+      .catch(() => {
+        if (active) setLabel("Unavailable");
+      });
+    return () => { active = false; };
+  }, [id]);
+
+  const style = label === "In progress" ? "status-active" : "status-planned";
+  return <span className={`status ${style}`}>{label}</span>;
+}
+
 function EngagementTable({ items }: { items: Engagement[] }) {
   return (
     <section className="panel">
@@ -65,7 +83,11 @@ function EngagementTable({ items }: { items: Engagement[] }) {
                     {item.start_date} - {item.end_date}
                   </td>
                   <td>
-                    <span className={`status status-${item.status}`}>{item.status}</span>
+                    {item.status === "planned" ? (
+                      <PlannedStatus id={item.id} />
+                    ) : (
+                      <span className={`status status-${item.status}`}>{item.status}</span>
+                    )}
                   </td>
                 </tr>
               ))}

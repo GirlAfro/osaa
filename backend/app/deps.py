@@ -101,13 +101,17 @@ def require_in_scope(db: Session, engagement_id: int, criterion_id: int, user: U
     return scope
 
 
-def require_ai_consent(db: Session, engagement_id: int, user: User | None = None) -> AIConsent:
-    consent = db.scalar(
+def latest_ai_consent(db: Session, engagement_id: int) -> AIConsent | None:
+    return db.scalar(
         select(AIConsent)
         .where(AIConsent.engagement_id == engagement_id)
         .order_by(desc(AIConsent.id))
         .limit(1)
     )
+
+
+def require_ai_consent(db: Session, engagement_id: int, user: User | None = None) -> AIConsent:
+    consent = latest_ai_consent(db, engagement_id)
     if consent is None or consent.withdrawn:
         if user is not None:
             persist_denied(user, "chat_blocked", "ai_chat", engagement_id=engagement_id, reason_code="consent_missing", db=db)

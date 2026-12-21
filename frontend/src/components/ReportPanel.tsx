@@ -47,19 +47,31 @@ export function ReportPanel({ engagementId }: { engagementId: number }) {
   const countKeys = ["IN_PLACE", "NOT_IN_PLACE", "NOT_APPLICABLE", "NOT_TESTED"];
   return (
     <section className="report-panel">
-      {report.open_requirement_count > 0 && (
-        <div className="alert alert-warning">
-          Report incomplete: {report.open_requirement_count} open requirement(s).
-        </div>
-      )}
       <div className="panel report-header">
         <div className="panel-heading">ROC report</div>
         <div className="panel-body">
+          {report.open_requirement_count > 0 && (
+            <div className="alert alert-warning">
+              Report incomplete: {report.open_requirement_count} open{" "}
+              {report.open_requirement_count === 1 ? "requirement" : "requirements"}.
+            </div>
+          )}
+          {report.warnings.length > 0 && (
+            <div className="alert alert-warning">
+              <strong>Reporting warnings</strong>
+              <ul>
+                {report.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+              </ul>
+            </div>
+          )}
           <p>
             <strong>Engagement:</strong> {report.engagement.name}
           </p>
           <p>
             <strong>Assessment type:</strong> {report.assessment_type}
+          </p>
+          <p>
+            <strong>Completion:</strong> {report.completion_status}
           </p>
           <p>
             <strong>Overall result:</strong>{" "}
@@ -144,6 +156,13 @@ function ApprovedFindings({ report }: { report: Report }) {
                 <strong>Reviewer:</strong> {item.approved_by?.name ?? "Not recorded"} ·{" "}
                 <strong>Author:</strong> {item.assessor?.name ?? "Not recorded"}
               </p>
+              <p>
+                <strong>Approved version:</strong> {item.approved_version} ·{" "}
+                <strong>Text source:</strong> {item.text_source}
+              </p>
+              <p>
+                <strong>Justification:</strong> {item.justification ?? "Not recorded"}
+              </p>
             </article>
           ))
         )}
@@ -208,6 +227,7 @@ function EvidenceRegister({ report }: { report: Report }) {
                 <th>Type</th>
                 <th>SHA-256</th>
                 <th>Approved by</th>
+                <th>Procedures</th>
                 <th>Criteria</th>
               </tr>
             </thead>
@@ -219,6 +239,7 @@ function EvidenceRegister({ report }: { report: Report }) {
                   <td>{item.type}</td>
                   <td className="hash">{item.original_sha256 ?? "Not recorded"}</td>
                   <td>{item.sanitisation_approved_by?.name ?? "Not recorded"}</td>
+                  <td>{item.procedures.join(", ") || "None"}</td>
                   <td>{item.criteria.join(", ")}</td>
                 </tr>
               ))}

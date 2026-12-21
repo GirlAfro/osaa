@@ -76,8 +76,10 @@ export function EvidenceTab({
         <p>Loading evidence...</p>
       ) : (
         <EvidenceList
+          engagementId={engagementId}
           items={items}
           sanitisation={sanitisation}
+          criteria={criteria}
           members={members}
           currentUserId={currentUserId}
           selectedId={selected?.id ?? null}

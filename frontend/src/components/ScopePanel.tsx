@@ -42,7 +42,7 @@ export function ScopePanel({ criteria, selected, lead, onChange, onSave }: Props
         <p className="form-hint">
           {selected.length} of {criteria.length} criteria selected.
         </p>
-        {Object.entries(groups).map(([key, group]) => {
+        {Object.entries(groups).sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })).map(([key, group]) => {
           const all = group.items.every((item) => selected.includes(item.id));
           return (
             <details key={key} open>

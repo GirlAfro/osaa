@@ -14,11 +14,11 @@ export function Layout({ children }: { children: ReactNode }) {
   }
 
   return (
-    <>
+    <div className="portal">
       <Navbar user={user} mustChangePassword={mustChangePassword} onSignOut={signOut} />
       <main>
         <div className="container">{children}</div>
       </main>
-    </>
+    </div>
   );
 }

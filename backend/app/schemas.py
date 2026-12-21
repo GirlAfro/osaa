@@ -269,6 +269,7 @@ class ChatCreate(RequestModel):
     criterion_id: int | None = None
     notes: str | None = Field(default=None, max_length=8000)
     conversation_id: int | None = None
+    evidence_ids: list[int] | None = None
 
     @field_validator("message", "notes", mode="before")
     @classmethod
@@ -301,6 +302,7 @@ class DraftProcedureOut(RequestModel):
 
 class DraftWorkpaperOut(RequestModel):
     procedures: list[DraftProcedureOut]
+    narrative: str = ""
     suggested_result: Literal["IN_PLACE", "NOT_IN_PLACE", "NOT_APPLICABLE", "NOT_TESTED"]
     justification: str
     gaps: list[str]
@@ -351,6 +353,7 @@ class FindingCreate(RequestModel):
 
 
 class FindingPatch(RequestModel):
+    source_chat_message_id: int | None = None
     result: FindingResult | None = None
     narrative: str | None = None
     evidence_ids: list[int] | None = None

@@ -24,7 +24,9 @@ export function EngagementProgress({
       <ol className="engagement-stepper">
         {progress.steps.map((step) => (
           <li key={step.key} className={`step-${step.state}`}>
-            <button type="button" onClick={() => onStep(step.key)}>
+            <button type="button" onClick={() => onStep(step.key)}
+              aria-current={step === current ? "step" : undefined}
+              title={step === current ? hint(step, progress) : undefined}>
               <span>{labels[step.key] ?? step.key}</span>
               <small>
                 {step.detail}
@@ -34,11 +36,6 @@ export function EngagementProgress({
           </li>
         ))}
       </ol>
-      {current && (
-        <p className="form-hint">
-          <strong>What's next:</strong> {hint(current, progress)}
-        </p>
-      )}
     </section>
   );
 }
