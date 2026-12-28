@@ -1,6 +1,6 @@
 # OSAA – OnSite Assessment Assistant
 
-OSAA is a thesis prototype supporting PCI DSS assessors during onsite assessments. It uses fictional data only.
+OSAA is a thesis project supporting PCI DSS assessors during assessments. It uses fictional data only.
 
 ## Run with Docker Compose
 
